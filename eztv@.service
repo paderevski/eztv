@@ -1,0 +1,19 @@
+# Runs the web server at boot. The name after @ is the user whose home folder
+# holds the clone, so eztv@pi runs /home/pi/eztv/server.py as pi.
+
+[Unit]
+Description=eztv web server (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=%i
+WorkingDirectory=/home/%i/eztv
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/%i/eztv/server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

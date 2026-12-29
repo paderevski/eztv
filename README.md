@@ -37,6 +37,20 @@ python3 player.py history
 
 Add `--dry` to a `play` command to see the choice without touching the TV.
 
+## Run at boot (Linux with systemd)
+
+With the repo cloned to `~/eztv`, and any running copy of `server.py` stopped:
+
+```bash
+sudo cp ~/eztv/eztv@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now eztv@$USER
+```
+
+Check it with `systemctl status eztv@$USER`, read its log with
+`journalctl -u eztv@$USER -e`, and after a `git pull` run
+`sudo systemctl restart eztv@$USER`.
+
 ## API
 
 ```bash
