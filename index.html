@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TV</title>
+<style>
+  :root { color-scheme: light dark; --bg: light-dark(#f4f3ef, #16181b); --card: light-dark(#fff, #212429);
+    --ink: light-dark(#1d1f22, #ecebe7); --dim: light-dark(#5d6168, #a2a7af); --line: light-dark(#d9d7d0, #363a41);
+    --go: light-dark(#1f6b4f, #7fd1ae); --go-ink: light-dark(#fff, #10241c); --bad: light-dark(#a3341f, #f0957f); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 0 16px 32px; }
+  #status { position: sticky; top: 0; background: var(--bg); padding: 16px 0 12px; min-height: 52px; font-weight: 600; }
+  #status.error { color: var(--bad); }
+  button, input { font: inherit; color: inherit; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
+  button { padding: 0 14px; cursor: pointer; }
+  button:active { opacity: .6; }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+  .go { background: var(--go); color: var(--go-ink); border-color: var(--go); font-weight: 600; }
+  .show { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  h2 { font-size: 18px; margin: 0; }
+  .next { color: var(--dim); margin: 2px 0 12px; overflow-wrap: anywhere; }
+  .row { display: flex; gap: 8px; }
+  .row + form { margin-top: 8px; }
+  .row > button { flex: 1; }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; padding: 0 12px; background: transparent; }
+  #remote { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 20px; }
+  #remote button { padding: 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <div id="status" role="status">What do you want to watch?</div>
+  <div id="remote" aria-label="Remote">
+    <button data-key="Back">Back</button><button data-key="Up" aria-label="Up">▲</button><button data-key="Home">Home</button>
+    <button data-key="Left" aria-label="Left">◀</button><button data-key="Select">OK</button><button data-key="Right" aria-label="Right">▶</button>
+    <button data-key="InstantReplay">Replay</button><button data-key="Down" aria-label="Down">▼</button><button data-key="Play">Play/Pause</button>
+    <button data-key="VolumeDown">Vol −</button><button data-key="PowerOff">Off</button><button data-key="VolumeUp">Vol +</button>
+  </div>
+  <div id="shows"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let timer;
+
+function say(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
+function busy(on) { document.querySelectorAll("#shows button").forEach(b => b.disabled = on); }
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    return await r.json();
+  } catch { return {ok: false, message: "Can't reach the server."}; }
+}
+
+async function play(body) {
+  busy(true);
+  const r = await post("/api/play", body);
+  say(r.message, !r.ok);
+  if (r.ok) poll(); else busy(false);
+}
+
+async function poll() {
+  clearTimeout(timer);
+  let s;
+  try { s = await (await fetch("/api/status")).json(); }
+  catch { say("Can't reach the server.", true); return busy(false); }
+  if (s.state === "starting") {
+    say("Starting " + s.message + "…"); busy(true);
+    timer = setTimeout(poll, 1500);
+  } else {
+    if (s.state === "playing") say("Playing " + s.message);
+    if (s.state === "error") say(s.message, true);
+    load();
+  }
+}
+
+function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+
+async function load() {
+  let shows;
+  try { shows = await (await fetch("/api/shows")).json(); }
+  catch { return say("Can't reach the server.", true); }
+  $("shows").replaceChildren(...shows.map(s => {
+    const card = el("section", {className: "show"},
+      el("h2", {textContent: s.title}),
+      el("p", {className: "next", textContent: `Next: ${s.next} (${s.service})`}),
+      el("div", {className: "row"},
+        el("button", {className: "go", textContent: "Play next", onclick: () => play({show: s.id, pick: "next"})}),
+        el("button", {textContent: "Surprise me", onclick: () => play({show: s.id, pick: "random"})})));
+    if (s.searchable) {
+      const input = el("input", {placeholder: "Find one, e.g. christmas", ariaLabel: "Find an episode of " + s.title});
+      card.append(el("form", {onsubmit: ev => { ev.preventDefault(); if (input.value.trim()) play({show: s.id, text: input.value}); }},
+        input, el("button", {textContent: "Play"})));
+    }
+    return card;
+  }));
+}
+
+$("remote").onclick = async ev => {
+  const key = ev.target.dataset.key;
+  if (!key) return;
+  const r = await post("/api/key", {key});
+  if (!r.ok) say(r.message, true);
+};
+poll();
+</script>
+</body>
+</html>

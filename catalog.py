@@ -1,0 +1,198 @@
+"""Local SQLite catalog of shows, episodes and streaming links.
+
+    python catalog.py load office.json            # from a saved API response, no request
+    python catalog.py add tt0386676               # from the API, one request (also refreshes)
+    python catalog.py shows
+    python catalog.py search office christmas     # titles and descriptions
+    python catalog.py links office 2 10           # every link for S2 E10
+"""
+
+import json
+import re
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from start import ROKU_APP, get_show
+
+DB = Path(__file__).with_name("tv.db")
+
+# Best first. The first four are tested on the Roku; anything not listed
+# (mostly free services with ads) comes after these.
+PREFERRED = ["paramount", "peacock", "netflix", "hulu",
+             "disney", "hbo", "prime", "apple"]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS shows (
+    id          TEXT PRIMARY KEY,           -- Movie of the Night ID
+    imdb_id     TEXT UNIQUE,
+    title       TEXT NOT NULL,
+    first_year  INTEGER,
+    overview    TEXT,
+    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS episodes (
+    show_id     TEXT NOT NULL REFERENCES shows(id),
+    season      INTEGER NOT NULL,
+    episode     INTEGER NOT NULL,           -- position in the API's list
+    title       TEXT NOT NULL,
+    overview    TEXT,
+    air_year    INTEGER,
+    PRIMARY KEY (show_id, season, episode)
+);
+CREATE TABLE IF NOT EXISTS links (
+    show_id     TEXT NOT NULL,
+    season      INTEGER NOT NULL,
+    episode     INTEGER NOT NULL,
+    position    INTEGER NOT NULL,           -- lowest is preferred, see link_rank
+    service     TEXT NOT NULL,              -- key into ROKU_APP
+    type        TEXT NOT NULL,              -- subscription, free, addon, buy, rent
+    addon       TEXT,
+    quality     TEXT,
+    content_id  TEXT NOT NULL,              -- what the Roku launch command takes
+    url         TEXT NOT NULL,
+    PRIMARY KEY (show_id, season, episode, position),
+    FOREIGN KEY (show_id, season, episode)
+        REFERENCES episodes(show_id, season, episode) ON DELETE CASCADE
+);
+"""
+
+
+def connect(path=DB):
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    db.executescript(SCHEMA)
+    return db
+
+
+def season_number(season, index):
+    match = re.search(r"\d+", season["title"])
+    if match:
+        return int(match.group())
+    return 0 if "special" in season["title"].lower() else index
+
+
+def content_id(url):
+    """The ID in a link: Prime's gti parameter if present, else the last path part."""
+    parts = urlparse(url)
+    gti = parse_qs(parts.query).get("gti")
+    return gti[0] if gti else parts.path.rstrip("/").split("/")[-1]
+
+
+def link_rank(option):
+    """Sort a regular episode ahead of its extended cut on Peacock.
+
+    Peacock carries The Office twice (regular and "Superfan"), unlabelled and in
+    no fixed order. The original has the lower GMO asset number in every pair.
+    """
+    match = re.search(r"/GMO_(\d+)", option.get("videoLink") or option["link"])
+    return int(match.group(1)) if match else 0
+
+
+def save_show(db, show):
+    """Insert a show, or replace its episodes and links if already saved."""
+    if not any(s.get("episodes") for s in show.get("seasons", [])):
+        raise ValueError(f"no episodes in the data for {show.get('title')!r}")
+    sid = show["id"]
+    with db:  # one transaction: a failure leaves the old copy intact
+        db.execute(
+            """INSERT INTO shows (id, imdb_id, title, first_year, overview)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+                   imdb_id = excluded.imdb_id, title = excluded.title,
+                   first_year = excluded.first_year, overview = excluded.overview,
+                   updated_at = CURRENT_TIMESTAMP""",
+            (sid, show.get("imdbId"), show["title"], show.get("firstAirYear"),
+             show.get("overview")),
+        )
+        db.execute("DELETE FROM episodes WHERE show_id = ?", (sid,))
+        for index, season in enumerate(show["seasons"], 1):
+            snum = season_number(season, index)
+            for enum, ep in enumerate(season.get("episodes", []), 1):
+                db.execute(
+                    "INSERT INTO episodes VALUES (?, ?, ?, ?, ?, ?)",
+                    (sid, snum, enum, ep["title"], ep.get("overview"),
+                     ep.get("airYear")),
+                )
+                options = ep.get("streamingOptions", {}).get("us", [])
+                for pos, o in enumerate(sorted(options, key=link_rank)):
+                    url = o.get("videoLink") or o["link"]
+                    db.execute(
+                        "INSERT INTO links VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (sid, snum, enum, pos, o["service"]["id"], o["type"],
+                         (o.get("addon") or {}).get("id"), o.get("quality"),
+                         content_id(url), url),
+                    )
+
+
+def find_show(db, name):
+    """Match a saved show by title, preferring an exact match."""
+    rows = db.execute(
+        "SELECT * FROM shows WHERE title LIKE ? ORDER BY length(title)",
+        (f"%{name}%",),
+    ).fetchall()
+    if not rows:
+        raise LookupError(f"no saved show matches {name!r}")
+    return rows[0]
+
+
+def search(db, show_id, text):
+    """Episodes with every word of text in the title or description."""
+    words = text.split()
+    where = " AND ".join(["(title || ' ' || ifnull(overview, '')) LIKE ?"] * len(words))
+    return db.execute(
+        f"SELECT * FROM episodes WHERE show_id = ? AND {where or '1'} "
+        "ORDER BY season, episode",
+        [show_id] + [f"%{w}%" for w in words],
+    ).fetchall()
+
+
+def episode_links(db, show_id, season, episode, playable_only=False):
+    rows = db.execute(
+        "SELECT * FROM links WHERE show_id = ? AND season = ? AND episode = ? "
+        "ORDER BY position",
+        (show_id, season, episode),
+    ).fetchall()
+    if playable_only:  # included with a service on the Roku, so never a purchase
+        rows = [r for r in rows
+                if r["type"] in ("subscription", "free") and r["service"] in ROKU_APP]
+        rows.sort(key=lambda r: PREFERRED.index(r["service"])
+                  if r["service"] in PREFERRED else len(PREFERRED))
+    return rows
+
+
+def main(args):
+    with closing(connect()) as db:
+        match args:
+            case ["load", path]:
+                show = json.loads(Path(path).read_text())
+                save_show(db, show)
+                print("saved", show["title"])
+            case ["add", imdb_id]:
+                show = get_show(imdb_id)
+                save_show(db, show)
+                print("saved", show["title"])
+            case ["shows"]:
+                for r in db.execute(
+                    """SELECT s.*, count(e.episode) AS n FROM shows s
+                       LEFT JOIN episodes e ON e.show_id = s.id
+                       GROUP BY s.id ORDER BY s.title"""):
+                    print(f"{r['title']} ({r['first_year']}): {r['n']} episodes, "
+                          f"updated {r['updated_at']} UTC")
+            case ["search", name, *words] if words:
+                show = find_show(db, name)
+                for e in search(db, show["id"], " ".join(words)):
+                    print(f"S{e['season']} E{e['episode']} {e['title']}: {e['overview']}")
+            case ["links", name, season, episode]:
+                show = find_show(db, name)
+                for r in episode_links(db, show["id"], int(season), int(episode)):
+                    print(r["service"], r["type"], r["addon"] or "-", r["content_id"])
+            case _:
+                sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

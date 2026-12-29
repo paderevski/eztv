@@ -1,0 +1,4 @@
+{
+  "roku": "http://<your-roku-ip>:8060",
+  "api_key": "<your-key>"
+}

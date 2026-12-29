@@ -1,0 +1,252 @@
+"""Pick an episode, play it on the Roku, and log it.
+
+    python player.py play office                 # next episode
+    python player.py play office christmas       # one matching a title/description
+    python player.py play office --random        # one not seen in the past year
+    python player.py mark tng 3 14               # "I've seen up to S3 E14"
+    python player.py history
+
+Add --dry to a play command to see the choice without touching the TV.
+"""
+
+import random
+import re
+import sys
+import time
+import urllib.error
+import xml.etree.ElementTree as ET
+from contextlib import closing
+
+import catalog
+import start
+
+ALIASES = {
+    "tng": "tt0092455", "next generation": "tt0092455",
+    "tos": "tt0060028", "original star trek": "tt0060028",
+    "original transformers": "tt0086817",
+}
+# The API's titles don't line up with the links for these, so a request for a
+# particular episode can't be trusted: Pawn Stars, MythBusters.
+ANY_EPISODE_ONLY = {"tt1492088", "tt0383126"}
+RECENT = "-365 days"
+LATER_PART = re.compile(r"\b(?:part|pt\.?)\s*(?:[2-9]|II+)\b|\([2-9]\)\s*$", re.I)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS plays (
+    id          INTEGER PRIMARY KEY,
+    show_id     TEXT NOT NULL,
+    season      INTEGER NOT NULL,
+    episode     INTEGER NOT NULL,
+    pick        TEXT NOT NULL,              -- next, random, match, mark
+    service     TEXT,
+    content_id  TEXT,                       -- identifies what really played
+    played_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+
+def connect(path=catalog.DB):
+    db = catalog.connect(path)
+    db.executescript(SCHEMA)
+    return db
+
+
+def words(text):
+    return re.sub(r"[^a-z0-9 ]", "", text.lower().replace("-", " ")).split()
+
+
+def find_show(db, name):
+    """Match by IMDb ID, alias or title words; among several, the one watched last."""
+    query = words(name)
+    imdb_id = name if re.fullmatch(r"tt\d+", name) else ALIASES.get(" ".join(query))
+    shows = db.execute(
+        """SELECT s.*, (SELECT max(id) FROM plays p WHERE p.show_id = s.id) AS last
+           FROM shows s"""
+    ).fetchall()
+    if imdb_id:
+        found = [s for s in shows if s["imdb_id"] == imdb_id]
+    else:
+        found = [s for s in shows
+                 if query and all(w in " ".join(words(s["title"])) for w in query)]
+    if not found:
+        raise LookupError(f"no saved show matches {name!r}")
+    return min(found, key=lambda s: (-(s["last"] or 0), len(s["title"])))
+
+
+def playable(db, show_id, episodes):
+    """[(episode, best link)], leaving out episodes with nothing to play."""
+    pairs = []
+    for e in episodes:
+        links = catalog.episode_links(db, show_id, e["season"], e["episode"], True)
+        if links:
+            pairs.append((e, links[0]))
+    return pairs
+
+
+def choose(db, show, pick, text=""):
+    sid = show["id"]
+    if pick == "match":
+        if show["imdb_id"] in ANY_EPISODE_ONLY:
+            raise LookupError(f"can't pick a specific {show['title']} episode: "
+                              "its titles don't match its links")
+        episodes = catalog.search(db, sid, text)
+    else:
+        episodes = catalog.search(db, sid, "")
+    options = playable(db, sid, episodes)
+    if not options:
+        raise LookupError(f"nothing playable in {show['title']}"
+                          + (f" for {text!r}" if text else ""))
+
+    if pick == "next":  # one-off random and match plays don't move your place
+        last = db.execute(
+            "SELECT season, episode FROM plays WHERE show_id = ? "
+            "AND pick IN ('next', 'mark') ORDER BY id DESC LIMIT 1", (sid,)
+        ).fetchone()
+        if last:
+            for e, link in options:
+                if (e["season"], e["episode"]) > tuple(last):
+                    return e, link
+        return options[0]  # never started, or finished: from the top
+
+    # Don't drop someone into the second half of a story.
+    options = [o for o in options if not LATER_PART.search(o[0]["title"])] or options
+    played = {r["content_id"]: r for r in db.execute(
+        "SELECT content_id, max(played_at) AS last, max(id) AS id FROM plays "
+        "WHERE show_id = ? AND content_id IS NOT NULL GROUP BY content_id", (sid,))}
+    cutoff = db.execute("SELECT datetime('now', ?)", (RECENT,)).fetchone()[0]
+    fresh = [o for o in options if o[1]["content_id"] not in played
+             or played[o[1]["content_id"]]["last"] < cutoff]
+    if fresh:
+        return random.choice(fresh)
+    return min(options, key=lambda o: played[o[1]["content_id"]]["id"])
+
+
+def wake():
+    mode = ET.fromstring(start.get("/query/device-info")).findtext("power-mode")
+    if mode != "PowerOn":
+        start.key("PowerOn")
+        time.sleep(10)
+
+
+def launch(link, timeout=45):
+    """Start a link and wait until the right app reports it is playing."""
+    app = start.ROKU_APP[link["service"]]
+    wake()
+    start.key("Home")
+    time.sleep(3)
+    try:
+        start.launch(app, link["content_id"])
+    except TimeoutError:
+        pass  # the Roku got the command but was slow to answer; see if it plays
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        try:
+            player = ET.fromstring(start.get("/query/media-player"))
+        except urllib.error.HTTPError:
+            raise
+        except (OSError, ET.ParseError):
+            continue  # busy loading the app; ask again until the deadline
+        plugin = player.find("plugin")
+        if player.get("state") == "play" and plugin is not None and plugin.get("id") == app:
+            return True
+    return False
+
+
+def log(db, show_id, season, episode, pick, link=None):
+    with db:
+        db.execute(
+            "INSERT INTO plays (show_id, season, episode, pick, service, content_id) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (show_id, season, episode, pick,
+             link["service"] if link else None, link["content_id"] if link else None),
+        )
+
+
+def prepare(name, text="", pick=None, path=catalog.DB):
+    """Choose what to play, without touching the TV."""
+    pick = pick or ("match" if text else "next")
+    with closing(connect(path)) as db:
+        show = find_show(db, name)
+        episode, link = choose(db, show, pick, text)
+    return {"show": show, "episode": episode, "link": link, "pick": pick}
+
+
+def describe(choice):
+    e = choice["episode"]
+    return (f"{choice['show']['title']} S{e['season']} E{e['episode']} "
+            f"{e['title']} ({choice['link']['service']})")
+
+
+def start_choice(choice, path=catalog.DB):
+    """Launch a prepared choice and log it if it plays. Returns (ok, message)."""
+    try:
+        started = launch(choice["link"])
+    except urllib.error.HTTPError as error:
+        return False, (f"the TV refused the command (HTTP {error.code}). "
+                       "Check Control by mobile apps in its settings. Not logged.")
+    except OSError as error:
+        return False, f"can't reach the TV at {start.ROKU}: {error}. Not logged."
+    if not started:
+        return False, ("it didn't start; the TV may be on a profile or sign-in "
+                       "screen. Not logged.")
+    with closing(connect(path)) as db:
+        log(db, choice["show"]["id"], choice["episode"]["season"],
+            choice["episode"]["episode"], choice["pick"], choice["link"])
+    return True, "playing"
+
+
+def play(name, text="", pick=None, dry=False, path=catalog.DB):
+    choice = prepare(name, text, pick, path)
+    if dry:
+        print("would play", describe(choice))
+        return True
+    print("starting", describe(choice))
+    ok, message = start_choice(choice, path)
+    print(message)
+    return ok
+
+
+def mark(name, season, episode, path=catalog.DB):
+    """Record that you've watched up to and including this episode."""
+    with closing(connect(path)) as db:
+        show = find_show(db, name)
+        row = db.execute(
+            "SELECT title FROM episodes WHERE show_id = ? AND season = ? AND episode = ?",
+            (show["id"], season, episode)).fetchone()
+        if not row:
+            raise LookupError(f"{show['title']} has no S{season} E{episode}")
+        log(db, show["id"], season, episode, "mark")
+        print(f"{show['title']}: seen up to S{season} E{episode} {row['title']}")
+
+
+def history(limit=20, path=catalog.DB):
+    with closing(connect(path)) as db:
+        for r in db.execute(
+            """SELECT p.*, s.title AS show, datetime(p.played_at, 'localtime') AS at
+               FROM plays p JOIN shows s ON s.id = p.show_id
+               ORDER BY p.id DESC LIMIT ?""", (limit,)):
+            print(r["at"], r["show"], f"S{r['season']} E{r['episode']}",
+                  r["pick"], r["service"] or "")
+
+
+def main(args):
+    dry = "--dry" in args
+    pick = "random" if "--random" in args else None
+    args = [a for a in args if a not in ("--dry", "--random")]
+    try:
+        match args:
+            case ["play", name, *text] if not (text and pick):
+                sys.exit(0 if play(name, " ".join(text), pick, dry) else 1)
+            case ["mark", name, season, episode]:
+                mark(name, int(season), int(episode))
+            case ["history"]:
+                history()
+            case _:
+                sys.exit(__doc__)
+    except LookupError as error:
+        sys.exit(str(error))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

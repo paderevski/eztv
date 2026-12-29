@@ -1,0 +1,59 @@
+# eztv
+
+Play a specific TV episode on a Roku from a web page, the command line, or
+anything that can send an HTTP request.
+
+It keeps a local catalog of your shows (from the
+[Movie of the Night API](https://www.movieofthenight.com/about/api)), picks an
+episode, launches it in the right streaming app, and logs what you watched.
+
+Needs Python 3.10 or newer. There is nothing to install.
+
+## Setup
+
+1. On the Roku, set Settings > System > Advanced system settings >
+   Control by mobile apps to Enabled. Reserve its IP address in your router.
+2. Get a free Movie of the Night API key (1,000 requests a month).
+3. Copy `config.example.json` to `config.json`, then fill in both values.
+4. Add shows by IMDb ID. Each one costs one API request:
+
+   ```bash
+   python3 catalog.py add tt0386676    # The Office (US)
+   ```
+
+   Run the same command again to refresh a show.
+
+## Use
+
+```bash
+python3 server.py                          # web page on port 8765
+
+python3 player.py play office              # next episode
+python3 player.py play office christmas    # match a title or description
+python3 player.py play office --random     # one not seen in the past year
+python3 player.py mark tng 3 14            # seen up to S3 E14
+python3 player.py history
+```
+
+Add `--dry` to a `play` command to see the choice without touching the TV.
+
+## API
+
+```bash
+curl -H 'Content-Type: application/json' \
+  -d '{"show": "office", "text": "christmas"}' http://localhost:8765/api/play
+```
+
+Leave out `text` for the next episode, or send `"pick": "random"`. The reply
+comes back at once and the TV starts in the background; check `/api/status`.
+
+There is no password. Keep it on your home network.
+
+## Limits
+
+- Launching is tested with Netflix, Hulu, Peacock, Paramount+, Prime Video,
+  Disney+ and one free service.
+- The API gives no episode numbers, so numbering follows its list order and can
+  differ from TV guides.
+- For some shows its titles don't match its links. `ANY_EPISODE_ONLY` in
+  `player.py` lists shows where picking by title is turned off.

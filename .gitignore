@@ -1,0 +1,14 @@
+# Secrets and personal data
+config.json
+tv.db*
+
+# Saved API responses
+responses/
+office.json
+
+# Local
+env/
+__pycache__/
+.claude/
+.playwright-mcp/
+.DS_Store
