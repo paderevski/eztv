@@ -33,6 +33,7 @@ python3 player.py play office christmas    # match a title or description
 python3 player.py play office --random     # one not seen in the past year
 python3 player.py mark tng 3 14            # seen up to S3 E14
 python3 player.py history
+python3 player.py now                      # what's on the TV
 ```
 
 Add `--dry` to a `play` command to see the choice without touching the TV.
@@ -61,7 +62,19 @@ curl -H 'Content-Type: application/json' \
 Leave out `text` for the next episode, or send `"pick": "random"`. The reply
 comes back at once and the TV starts in the background; check `/api/status`.
 
+`GET /api/now` says what's on the TV.
+
 There is no password. Keep it on your home network.
+
+## What it knows about your viewing
+
+While `server.py` runs, it checks the TV every 10 seconds and records everything
+in the `sessions` table, including things started with the remote. Roku doesn't
+report titles, so one is filled in only when the app launched the episode, when
+the length exactly matches one it launched before, or, as a guess, when an
+episode finishes and another follows.
+
+An episode counts as watched at 80%. Stop earlier and "next" offers it again.
 
 ## Limits
 

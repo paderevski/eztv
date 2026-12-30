@@ -11,7 +11,12 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, sans-serif; }
   main { max-width: 640px; margin: 0 auto; padding: 0 16px 32px; }
-  #status { position: sticky; top: 0; background: var(--bg); padding: 16px 0 12px; min-height: 52px; font-weight: 600; }
+  #top { position: sticky; top: 0; background: var(--bg); padding: 16px 0 12px; }
+  #status:not(:empty) { margin-bottom: 8px; }
+  #title { font-weight: 600; overflow-wrap: anywhere; }
+  #where { color: var(--dim); font-variant-numeric: tabular-nums; }
+  progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: var(--go); }
+  progress[hidden] { display: none; }
   #status.error { color: var(--bad); }
   button, input { font: inherit; color: inherit; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
   button { padding: 0 14px; cursor: pointer; }
@@ -33,7 +38,14 @@
 </head>
 <body>
 <main>
-  <div id="status" role="status">What do you want to watch?</div>
+  <div id="top">
+    <div id="status" role="status"></div>
+    <div id="now">
+      <div id="title">What do you want to watch?</div>
+      <div id="where"></div>
+      <progress id="bar" max="1" value="0" aria-label="Progress" hidden></progress>
+    </div>
+  </div>
   <div id="remote" aria-label="Remote">
     <button data-key="Back">Back</button><button data-key="Up" aria-label="Up">▲</button><button data-key="Home">Home</button>
     <button data-key="Left" aria-label="Left">◀</button><button data-key="Select">OK</button><button data-key="Right" aria-label="Right">▶</button>
@@ -44,7 +56,36 @@
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let timer;
+let timer, on = null, seen = "";
+
+const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
+  return (h ? h + ":" + p(m) : m) + ":" + p(s % 60); };
+
+// Between polls, move the clock along ourselves.
+function draw() {
+  const active = on && (on.state === "playing" || on.state === "paused");
+  if (!active) {
+    $("title").textContent = on && on.state === "unreachable" ? "Can't reach the TV" : "What do you want to watch?";
+    $("where").textContent = ""; $("bar").hidden = true;
+    return;
+  }
+  const at = Math.min(on.position + (on.state === "playing" ? (Date.now() - on.at) / 1000 : 0), on.duration || Infinity);
+  $("title").textContent = on.title ? `${on.sure ? "" : "Probably "}${on.show} S${on.season} E${on.episode} ${on.title}` : `Something on ${on.app}`;
+  $("where").textContent = [on.title && on.app, on.live ? "Live" : `${clock(at)} of ${clock(on.duration)}`, on.state === "paused" && "Paused"].filter(Boolean).join(" · ");
+  $("bar").hidden = on.live || !on.duration;
+  if (on.duration) $("bar").value = at / on.duration;
+}
+
+async function look() {
+  if (document.hidden) return;
+  try { on = await (await fetch("/api/now")).json(); on.at = Date.now(); } catch { return; }
+  draw();
+  const key = [on.state, on.show, on.season, on.episode].join();
+  if (key !== seen) { if (seen) refresh(); seen = key; }
+}
+
+// Update the "Next" lines without disturbing a search being typed.
+async function refresh() { if (!document.querySelector("#shows input:focus") && !timer) load(); }
 
 function say(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
 function busy(on) { document.querySelectorAll("#shows button").forEach(b => b.disabled = on); }
@@ -64,7 +105,7 @@ async function play(body) {
 }
 
 async function poll() {
-  clearTimeout(timer);
+  clearTimeout(timer); timer = 0;
   let s;
   try { s = await (await fetch("/api/status")).json(); }
   catch { say("Can't reach the server.", true); return busy(false); }
@@ -72,9 +113,8 @@ async function poll() {
     say("Starting " + s.message + "…"); busy(true);
     timer = setTimeout(poll, 1500);
   } else {
-    if (s.state === "playing") say("Playing " + s.message);
-    if (s.state === "error") say(s.message, true);
-    load();
+    say(s.state === "error" ? s.message : "", s.state === "error");
+    load(); look();
   }
 }
 
@@ -105,7 +145,11 @@ $("remote").onclick = async ev => {
   if (!key) return;
   const r = await post("/api/key", {key});
   if (!r.ok) say(r.message, true);
+  else setTimeout(look, 2200);
 };
+document.addEventListener("visibilitychange", look);
+setInterval(look, 5000);
+setInterval(draw, 1000);
 poll();
 </script>
 </body>

@@ -3,7 +3,8 @@
     python server.py            # then open http://<this computer>:8765
 
     GET  /api/shows
-    GET  /api/status
+    GET  /api/status                                          the last launch
+    GET  /api/now                                             what's on the TV
     POST /api/play   {"show": "office", "text": "christmas"}   text is optional
                      {"show": "office", "pick": "random"}      pick: next or random
     POST /api/key    {"key": "Select"}
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import player
 import start
+import watcher
 
 PORT = 8765
 PAGE = Path(__file__).with_name("index.html")
@@ -115,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, list_shows())
         elif self.path == "/api/status":
             self.reply(200, status)
+        elif self.path == "/api/now":
+            self.reply(200, watcher.now_playing(max_age=2))
         else:
             self.reply(404, {"ok": False, "message": "Not found."})
 
@@ -137,13 +141,14 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(*action(body))
 
     def log_message(self, format, *args):
-        if "/api/status" not in self.path:
+        if self.path not in ("/api/status", "/api/now"):
             super().log_message(format, *args)
 
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     print(f"http://localhost:{port}  (Ctrl-C to stop)")
+    threading.Thread(target=watcher.run, daemon=True).start()
     try:
         ThreadingHTTPServer(("", port), Handler).serve_forever()
     except KeyboardInterrupt:

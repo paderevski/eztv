@@ -5,6 +5,7 @@
     python player.py play office --random        # one not seen in the past year
     python player.py mark tng 3 14               # "I've seen up to S3 E14"
     python player.py history
+    python player.py now                         # what's on the TV
 
 Add --dry to a play command to see the choice without touching the TV.
 """
@@ -29,6 +30,7 @@ ALIASES = {
 # particular episode can't be trusted: Pawn Stars, MythBusters.
 ANY_EPISODE_ONLY = {"tt1492088", "tt0383126"}
 RECENT = "-365 days"
+FINISHED = 0.8  # an episode counts as watched from here
 LATER_PART = re.compile(r"\b(?:part|pt\.?)\s*(?:[2-9]|II+)\b|\([2-9]\)\s*$", re.I)
 
 SCHEMA = """
@@ -37,10 +39,28 @@ CREATE TABLE IF NOT EXISTS plays (
     show_id     TEXT NOT NULL,
     season      INTEGER NOT NULL,
     episode     INTEGER NOT NULL,
-    pick        TEXT NOT NULL,              -- next, random, match, mark
+    pick        TEXT NOT NULL,              -- next, random, match, mark, seen
     service     TEXT,
     content_id  TEXT,                       -- identifies what really played
     played_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+-- Everything seen on the TV, whoever started it. Written by watcher.py.
+CREATE TABLE IF NOT EXISTS sessions (
+    id          INTEGER PRIMARY KEY,
+    app_id      TEXT NOT NULL,
+    app         TEXT,
+    show_id     TEXT,                       -- these three are NULL if unknown
+    season      INTEGER,
+    episode     INTEGER,
+    source      TEXT,                       -- launch, length, autoplay
+    pick        TEXT,
+    play_id     INTEGER,                    -- row in plays
+    duration    INTEGER,                    -- ms; NULL for live TV
+    position    INTEGER NOT NULL,           -- ms; the furthest point reached
+    watched     INTEGER NOT NULL DEFAULT 0, -- seconds spent playing
+    finished    INTEGER NOT NULL DEFAULT 0,
+    started_at  INTEGER NOT NULL,           -- Unix time
+    last_seen   INTEGER NOT NULL
 );
 """
 
@@ -83,6 +103,16 @@ def playable(db, show_id, episodes):
     return pairs
 
 
+def abandoned(db, play):
+    """True if the watcher saw this play stop early and it isn't still on."""
+    row = db.execute(
+        """SELECT count(*) AS n, max(finished) AS finished, max(last_seen) AS seen
+           FROM sessions WHERE show_id = ? AND season = ? AND episode = ?
+           AND id >= (SELECT min(id) FROM sessions WHERE play_id = ?)""",
+        (play["show_id"], play["season"], play["episode"], play["id"])).fetchone()
+    return bool(row["n"]) and not row["finished"] and time.time() - row["seen"] > 120
+
+
 def choose(db, show, pick, text=""):
     sid = show["id"]
     if pick == "match":
@@ -99,12 +129,15 @@ def choose(db, show, pick, text=""):
 
     if pick == "next":  # one-off random and match plays don't move your place
         last = db.execute(
-            "SELECT season, episode FROM plays WHERE show_id = ? "
+            "SELECT * FROM plays WHERE show_id = ? "
             "AND pick IN ('next', 'mark') ORDER BY id DESC LIMIT 1", (sid,)
         ).fetchone()
         if last:
+            place = (last["season"], last["episode"])
+            again = abandoned(db, last)
             for e, link in options:
-                if (e["season"], e["episode"]) > tuple(last):
+                here = (e["season"], e["episode"])
+                if here > place or (again and here == place):
                     return e, link
         return options[0]  # never started, or finished: from the top
 
@@ -242,6 +275,9 @@ def main(args):
                 mark(name, int(season), int(episode))
             case ["history"]:
                 history()
+            case ["now"]:
+                import watcher
+                print(watcher.describe(watcher.now_playing()))
             case _:
                 sys.exit(__doc__)
     except LookupError as error:
