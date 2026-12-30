@@ -202,6 +202,7 @@ def episode_list(db, show):
         "SELECT season, episode FROM plays WHERE show_id = ? AND pick = 'mark'", (sid,))]
     upto = max(marks, default=(-1, -1))
     return [{"season": e["season"], "episode": e["episode"], "title": e["title"],
+             "overview": e["overview"] or "",
              "service": service.get((e["season"], e["episode"])),
              "seen": (e["season"], e["episode"]) in seen
                      or (e["season"], e["episode"]) <= upto}

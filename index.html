@@ -25,17 +25,28 @@
   :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
   .go { background: var(--go); color: var(--go-ink); border-color: var(--go); font-weight: 600; }
   #jump { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-  #jump[hidden], #find[hidden] { display: none; }
+  #jump[hidden] { display: none; }
   label { display: block; color: var(--dim); font-size: 14px; margin-bottom: 4px; }
   select { width: 100%; padding: 0 12px; font-weight: 600; background: var(--bg); }
-  #note { color: var(--dim); font-size: 14px; margin: 6px 0 12px; }
-  #pickers { display: flex; gap: 8px; margin-top: 8px; }
-  #season { flex: 0 0 122px; }
-  #episode { flex: 1; min-width: 0; text-overflow: ellipsis; }
+  #pick { display: block; width: 100%; margin: 8px 0 12px; padding: 12px; text-align: left; background: var(--bg); }
+  #pick b { display: flex; justify-content: space-between; gap: 8px; }
+  #pick b::after { content: "Browse"; flex: none; color: var(--go); }
+  #about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 4px; font-size: 14px; }
+  .note { display: block; margin-top: 4px; color: var(--dim); font-size: 14px; }
+  dialog { width: 100%; max-width: 640px; height: 100dvh; max-height: none; margin: 0 auto; padding: 0; border: 0; background: var(--bg); color: var(--ink); }
+  dialog[open] { display: flex; flex-direction: column; }
+  html:has(dialog[open]) { overflow: hidden; }
+  #tools { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #season { flex: 0 0 auto; width: auto; }
+  #list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 32px; position: relative; }
+  #list h2 { position: sticky; top: 0; margin: 0; padding: 12px 0 8px; background: var(--bg); font-size: 16px; }
+  #list button { display: block; width: 100%; margin-bottom: 8px; padding: 12px; text-align: left; }
+  #list button.on { border-color: var(--go); box-shadow: inset 0 0 0 1px var(--go); }
+  #list [hidden], #text[hidden] { display: none; }
+  #none { color: var(--dim); }
   .row { display: flex; gap: 8px; margin-bottom: 8px; }
   .row > button { flex: 1; }
-  form { display: flex; gap: 8px; }
-  input { flex: 1; min-width: 0; padding: 0 12px; background: transparent; }
+  input { flex: 1; min-width: 0; padding: 0 12px; }
   #remote { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 20px; }
   #remote button { padding: 0 4px; }
 </style>
@@ -59,24 +70,24 @@
   <section id="jump" hidden>
     <label for="show">Quick jump</label>
     <select id="show"></select>
-    <div id="pickers">
-      <select id="season" aria-label="Season"></select>
-      <select id="episode" aria-label="Episode"></select>
-    </div>
-    <p id="note"></p>
+    <button id="pick" aria-haspopup="dialog"><b><span id="what"></span></b><span id="about"></span><span id="note" class="note"></span></button>
     <div class="row">
       <button id="playIt" class="go">Play</button>
       <button id="surprise">Surprise me</button>
     </div>
-    <form id="find">
-      <input id="text" placeholder="Find one, e.g. christmas" aria-label="Find an episode">
-      <button>Find</button>
-    </form>
   </section>
 </main>
+<dialog id="guide" aria-label="Episodes">
+  <div id="tools">
+    <select id="season" aria-label="Jump to season"></select>
+    <input id="text" type="search" placeholder="Search" aria-label="Search titles and descriptions" autocomplete="off">
+    <button id="close">Close</button>
+  </div>
+  <div id="list"></div>
+</dialog>
 <script>
 const $ = id => document.getElementById(id);
-let timer, on = null, seen = "", shows = [], episodes = [], touched = false;
+let timer, on = null, seen = "", shows = [], episodes = [], sel = {}, touched = false;
 
 const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
   return (h ? h + ":" + p(m) : m) + ":" + p(s % 60); };
@@ -105,7 +116,7 @@ async function look() {
 }
 
 function say(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
-function busy(on) { document.querySelectorAll("#jump button").forEach(b => b.disabled = on); }
+function busy(on) { document.querySelectorAll("#jump .row button").forEach(b => b.disabled = on); }
 
 async function post(path, body) {
   try {
@@ -154,7 +165,6 @@ function pick() {
   const s = shows.find(s => s.id === $("show").value);
   $("jump").hidden = !s;
   if (!s) return;
-  $("find").hidden = !s.searchable;
   loadEpisodes(s);
 }
 
@@ -164,47 +174,90 @@ async function loadEpisodes(s) {
   catch { return say("Can't reach the server.", true); }
   if ($("show").value !== s.id || !Array.isArray(list)) return;  // moved on meanwhile
   episodes = list;
-  // Stay on what someone picked; otherwise follow the next episode.
-  if (touched) fill(+$("season").value, +$("episode").value); else fill(s.season, s.episode);
+  if (!touched) sel = {season: s.season, episode: s.episode};  // else keep what was picked
+  card();
 }
 
-const label = e => `${e.episode}. ${e.title}${e.seen ? " ✓" : ""}`;
+const same = (a, b) => a.season === b.season && a.episode === b.episode;
+const current = () => shows.find(s => s.id === $("show").value);
 
-// Replace a menu only if it changed, so an open one isn't closed.
-function options(menu, wanted) {
-  const key = JSON.stringify(wanted);
-  if (menu.dataset.key === key) return;
-  menu.replaceChildren(...wanted.map(([text, value, off]) => Object.assign(new Option(text, value), {disabled: off})));
-  menu.dataset.key = key;
-}
-
-function fill(season, episode) {
-  const seasons = [...new Set(episodes.map(e => e.season))];
-  options($("season"), seasons.map(n => [n ? "Season " + n : "Specials", n, !episodes.some(e => e.season === n && e.service)]));
-  $("season").value = season;
-  const here = episodes.filter(e => e.season === season);
-  options($("episode"), here.map(e => [label(e), e.episode, !e.service]));
-  $("episode").value = episode ?? (here.find(e => e.service) || here[0]).episode;
-  note();
-}
-
-function note() {
-  const s = shows.find(s => s.id === $("show").value), at = [+$("season").value, +$("episode").value];
-  const e = episodes.find(e => e.season === at[0] && e.episode === at[1]);
-  $("note").textContent = [s.season === at[0] && s.episode === at[1] && "Next up", e && e.service && "on " + e.service,
+// The chosen episode, on the main page.
+function card() {
+  const s = current(), e = episodes.find(e => same(e, sel));
+  if (!e) return;
+  $("what").textContent = `S${e.season} E${e.episode} ${e.title}`;
+  $("about").textContent = e.overview;
+  $("note").textContent = [same(s, e) && "Next up", e.service && "on " + e.service, e.seen && "✓ Watched",
     !s.searchable && "titles may not match what plays"].filter(Boolean).join(" · ");
 }
 
-$("show").onchange = () => { localStorage.setItem("show", $("show").value); $("text").value = ""; touched = false; pick(); };
-$("season").onchange = () => { touched = true; fill(+$("season").value); };
-$("episode").onchange = () => { touched = true; note(); };
-$("playIt").onclick = () => play({show: $("show").value, season: +$("season").value, episode: +$("episode").value});
-$("surprise").onclick = () => play({show: $("show").value, pick: "random"});
-$("find").onsubmit = ev => {
-  ev.preventDefault();
-  const text = $("text").value.trim();
-  if (text) play({show: $("show").value, text});
+function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+const seasonName = n => n ? "Season " + n : "Specials";
+
+// The guide: every episode with its description, opened at the chosen one.
+function openGuide() {
+  const s = current(), kids = [];
+  let season = null;
+  for (const e of episodes) {
+    if (e.season !== season) {
+      const h = el("h2", {textContent: seasonName(season = e.season)});
+      h.dataset.season = season;
+      kids.push(h);
+    }
+    const b = el("button", {disabled: !e.service, className: same(e, sel) ? "on" : "", onclick: () => { sel = {season: e.season, episode: e.episode}; touched = true; card(); $("guide").close(); }},
+      el("b", {textContent: `${e.episode}. ${e.title}${e.seen ? " ✓" : ""}`}),
+      el("span", {className: "note", textContent: [e.overview, !e.service && "Not on your services."].filter(Boolean).join(" ")}));
+    b.words = (e.title + " " + e.overview).toLowerCase();
+    kids.push(b);
+  }
+  $("list").replaceChildren(el("p", {id: "none", hidden: true, textContent: "No episodes match."}), ...kids);
+  $("season").replaceChildren(...[...new Set(episodes.map(e => e.season))].map(n => new Option(seasonName(n), n)));
+  $("text").value = ""; $("text").hidden = !s.searchable;
+  $("guide").showModal();
+  $("close").focus({preventScroll: true});
+  toChosen();
+}
+
+function toChosen() {
+  const on = $("list").querySelector(".on");
+  if (on) $("list").scrollTop = on.offsetTop - ($("list").clientHeight - on.offsetHeight) / 3;
+}
+
+$("list").onscroll = () => {  // keep the season menu in step
+  let now;
+  for (const h of $("list").querySelectorAll("h2:not([hidden])")) {
+    if (now && h.nextElementSibling.getBoundingClientRect().top - h.offsetHeight > $("list").getBoundingClientRect().top + 60) break;
+    now = h;
+  }
+  if (now) $("season").value = now.dataset.season;
 };
+
+function search() {
+  const words = $("text").value.toLowerCase().split(/\s+/).filter(Boolean);
+  let head, any = false;
+  for (const n of $("list").children) {
+    if (n.tagName === "H2") { head = n; n.hidden = true; }
+    if (n.tagName === "BUTTON") {
+      n.hidden = !words.every(w => n.words.includes(w));
+      if (!n.hidden) { head.hidden = false; any = true; }
+    }
+  }
+  $("none").hidden = any;
+  if (words.length) $("list").scrollTop = 0; else toChosen();
+}
+
+$("pick").onclick = openGuide;
+$("close").onclick = () => $("guide").close();
+$("text").oninput = search;
+$("season").onchange = () => {
+  const n = $("season").value;
+  if ($("text").value) { $("text").value = ""; search(); }
+  const h = $("list").querySelector(`h2[data-season="${n}"]`);
+  $("list").scrollTop = h.nextElementSibling.offsetTop - h.offsetHeight;  // the heading itself is sticky
+};
+$("show").onchange = () => { localStorage.setItem("show", $("show").value); touched = false; pick(); };
+$("playIt").onclick = () => play({show: $("show").value, ...sel});
+$("surprise").onclick = () => play({show: $("show").value, pick: "random"});
 $("remote").onclick = async ev => {
   const key = ev.target.dataset.key;
   if (!key) return;
