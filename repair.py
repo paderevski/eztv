@@ -20,6 +20,10 @@ NUMBERED = re.compile(r"^S(\d+)\s*:?\s*E(\d+)\b\s*[-–:]?\s*", re.I)
 PLACEHOLDER = re.compile(r"^Episode \d+$", re.I)
 
 
+def clean(text):
+    return html.unescape(re.sub(r"<[^>]+>", "", text or "")).strip()
+
+
 def fetch(imdb_id):
     """TVmaze's episodes as {(season, episode): (title, description)}, or None."""
     def get(path):
@@ -30,7 +34,6 @@ def fetch(imdb_id):
         episodes = get(f"/shows/{show['id']}/episodes")
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    clean = lambda text: html.unescape(re.sub(r"<[^>]+>", "", text or "")).strip()
     return {(e["season"], e["number"]): (e["name"], clean(e["summary"]))
             for e in episodes if e["number"]}
 

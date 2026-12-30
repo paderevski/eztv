@@ -157,6 +157,7 @@
   #setup [open] > summary::after { margin-top: 4px; rotate: 225deg; }
   #setup summary:focus-visible { outline-offset: -3px; }
   #setup p { margin: 4px 12px; }
+  #setup a { color: inherit; }
   #setup .item { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 12px; }
   #setup .item button { flex: none; background: none; font-weight: 600; color: var(--mark); }
   #setup .item button:active { background: var(--press); }
@@ -510,7 +511,8 @@ async function showSetup() {
       }});
       return el("label", {className: "item"}, el("span", {textContent: SERVICES[v.id] || v.id}), box);
     })),
-    ...(q ? [el("p", {className: "note", textContent: `${q.used.toLocaleString()} of ${q.limit.toLocaleString()} lookups used this month, as of the last search.`})] : []));
+    ...(q ? [el("p", {className: "note", textContent: `${q.used.toLocaleString()} of ${q.limit.toLocaleString()} lookups used this month, as of the last search.`})] : []),
+    el("p", {className: "note"}, "Some show details come from ", el("a", {href: "https://www.tvmaze.com", target: "_blank", rel: "noopener", textContent: "TVmaze"}), "."));
   $("setup").scrollTop = top;
 }
 async function remove(w) {
@@ -535,17 +537,17 @@ $("finder").onsubmit = async ev => {
   $("found").replaceChildren(...r.results.map(w => el("button", {disabled: !w.service, onclick: () => openShow(w)},
     w.poster ? el("img", {className: "poster", src: w.poster, alt: "", loading: "lazy", referrerPolicy: "no-referrer"}) : el("span", {className: "poster"}),
     el("span", {}, el("b", {textContent: w.title + (w.year ? ` (${w.year})` : "")}),
-      el("span", {className: "on", textContent: (w.service ? SERVICES[w.service] || w.service : "Not on your services") + (w.favorite ? ". In your shows" : "")}),
+      el("span", {className: "on", textContent: (w.service ? SERVICES[w.service] || w.service : w.on.length ? "Not on your services" : "No direct links for this one") + (w.favorite ? ". In your shows" : "")}),
       el("span", {className: "note about", textContent: w.overview}),
-      ...(w.service ? [] : [el("span", {className: "note else", textContent: elsewhere(w.on)})])))));
+      ...(w.service ? [] : [el("span", {className: "note else", textContent: elsewhere(w)})])))));
   $("found").scrollTop = 0;
 };
 $("query").oninput = () => {  // cleared: back to your shows and services
   if ($("query").value) return;
   asked++; tell(""); $("found").hidden = true; $("setup").hidden = false; showSetup();
 };
-function elsewhere(on) {
-  if (!on.length) return "No streaming service listed";
+function elsewhere({on, airs}) {
+  if (!on.length) return airs;
   if (on[0] === "buy") return "Only to buy or rent";
   return "On " + on.slice(0, 5).join(", ") + (on.length > 5 ? ` and ${on.length - 5} more` : "");
 }

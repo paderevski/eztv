@@ -1,11 +1,16 @@
-"""Find new shows with the Movie of the Night API.
+"""Find new shows.
 
-The free plan has a monthly limit, so searches are saved for a week, and a show
+Movie of the Night knows where a show streams and how to start it, but it's missing
+some shows. TVmaze knows nearly every show but not where to watch, so a search asks
+both, and a show without links still turns up.
+
+Movie of the Night's free plan has a monthly limit, so searches are saved for a week, and a show
 that's already saved is only fetched again once its copy is a month old.
 """
 
 import json
 import re
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,6 +64,39 @@ def ask(db, path, **query):
     return data
 
 
+def tvmaze(text):
+    """TVmaze's matches, best first, or None if it can't be reached."""
+    url = f"{repair.API}/search/shows?{urllib.parse.urlencode({'q': text})}"
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "tv/1.0"})
+        with urllib.request.urlopen(request, timeout=8) as reply:
+            shows = [match["show"] for match in json.load(reply)]
+        return [{
+            "id": s["externals"]["imdb"] or f"tvmaze:{s['id']}", "title": s["name"],
+            "year": int(s["premiered"][:4]) if s["premiered"] else None,
+            "overview": repair.clean(s["summary"]),
+            "poster": (s["image"] or {}).get("medium"), "offers": [], "on": [],
+            "airs": ("Aired on " if s["status"] == "Ended" else "Airs on ") + channel["name"]
+                    if (channel := s["network"] or s["webChannel"]) else "",
+        } for s in shows]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def merge(results, others, query):
+    """Put the best TVmaze matches in order with ours, adding the shows we lack."""
+    rank = {o["id"]: n for n, o in enumerate(others)}
+    airs = {o["id"]: o["airs"] for o in others}
+    for r in results:
+        r["airs"] = airs.get(r["id"], "")
+    have = {r["id"] for r in results} | {(repair.plain(r["title"]), r["year"]) for r in results}
+    wanted = set(repair.plain(query).split())
+    extra = [o for o in others if o["id"] not in have
+             and (repair.plain(o["title"]), o["year"]) not in have
+             and wanted <= set(repair.plain(o["title"]).split())]
+    return sorted(results + extra[:5], key=lambda r: rank.get(r["id"], len(others)))
+
+
 def carriers(options):
     """Names of everything a show streams on, whether or not we can play it.
 
@@ -106,14 +144,21 @@ def search(db, text, kind="series"):
     row = db.execute("SELECT results FROM searches WHERE query = ? AND kind = ? "
                      "AND at > datetime('now', ?)", (query, kind, KEEP_SEARCH)).fetchone()
     results = json.loads(row["results"]) if row else None
-    if results is None or any("on" not in r for r in results):  # or saved by an older version
+    if results is None or any("airs" not in r for r in results):  # or saved by an older version
+        others = []
+        asking = threading.Thread(target=lambda: others.append(tvmaze(query)))
+        asking.start()
         found = ask(db, "/shows/search/title", title=query, show_type=kind,
                     series_granularity="show")
-        results = [trim(item) for item in found if item.get("imdbId")]
+        asking.join()
+        results = merge([trim(item) for item in found if item.get("imdbId")],
+                        others[0] or [], query)
         with db:
             db.execute("DELETE FROM searches WHERE at <= datetime('now', ?)", (KEEP_SEARCH,))
-            db.execute("INSERT OR REPLACE INTO searches (query, kind, results) "
-                       "VALUES (?, ?, ?)", (query, kind, json.dumps(results)))
+            db.execute("INSERT OR REPLACE INTO searches (query, kind, results, at) "
+                       "VALUES (?, ?, ?, datetime('now', ?))",
+                       (query, kind, json.dumps(results),  # half an answer keeps for a day
+                        "0 days" if others[0] is not None else "-6 days"))
     mine = catalog.my_services(db)  # now, so a change of services needs no new search
     favorites = {r["imdb_id"] for r in db.execute("SELECT imdb_id FROM shows WHERE favorite")}
     for r in results:
