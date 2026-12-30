@@ -61,6 +61,13 @@ CREATE TABLE IF NOT EXISTS episodes (
     air_year    INTEGER,
     PRIMARY KEY (show_id, season, episode)
 );
+CREATE TABLE IF NOT EXISTS readings (       -- pages a show's episodes came from, see readers.py
+    show_id     TEXT NOT NULL REFERENCES shows(id),
+    service     TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- last try
+    PRIMARY KEY (show_id, service)
+);
 CREATE TABLE IF NOT EXISTS links (
     show_id     TEXT NOT NULL,
     season      INTEGER NOT NULL,
@@ -201,6 +208,56 @@ def save_show(db, show, favorite=True):
                          (o.get("addon") or {}).get("id"), o.get("quality"),
                          content_id(url), url),
                     )
+
+
+def dated(episode):
+    """Is this number a date? Daily shows have no others we can trust."""
+    return episode >= 1_000_000
+
+
+def code(season, episode):
+    """What to call an episode's place: S2 E10, or 12/29/26 if all we have is a date."""
+    if dated(episode):
+        day = episode // 10  # the last digit tells apart two on one day
+        return f"{day // 100 % 100}/{day % 100}/{day // 10_000:02}"
+    return f"S{season} E{episode}"
+
+
+def save_lists(db, imdb_id, title, lists):
+    """Save a show from {service: (address, episodes, type)}, see readers.py.
+
+    A service missing from lists keeps the episodes it has. Where two services use one
+    number for different episodes, the preferred service's stays.
+    """
+    sid = f"read:{imdb_id}"
+    with db:
+        db.execute("INSERT INTO shows (id, imdb_id, title, favorite) VALUES (?, ?, ?, 0) "
+                   "ON CONFLICT(id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP",
+                   (sid, imdb_id, title))
+        for service, (url, _, _) in lists.items():
+            db.execute("DELETE FROM links WHERE show_id = ? AND service = ?", (sid, service))
+            db.execute("INSERT OR REPLACE INTO readings (show_id, service, url) "
+                       "VALUES (?, ?, ?)", (sid, service, url))
+        db.execute("DELETE FROM episodes WHERE show_id = ? AND NOT EXISTS (SELECT 1 FROM links l "
+                   "WHERE l.show_id = episodes.show_id AND l.season = episodes.season "
+                   "AND l.episode = episodes.episode)", (sid,))
+        for service in sorted(lists, key=service_rank):
+            _, episodes, kind = lists[service]
+            for e in episodes:
+                key = sid, e["season"], e["episode"]
+                have = db.execute("SELECT title FROM episodes WHERE show_id = ? AND season = ? "
+                                  "AND episode = ?", key).fetchone()
+                if not have:
+                    db.execute("INSERT INTO episodes VALUES (?, ?, ?, ?, ?, NULL)",
+                               (*key, e["title"], e["overview"] or None))
+                elif not (repair.PLACEHOLDER.match(e["title"])
+                          or repair.PLACEHOLDER.match(have["title"])
+                          or repair.alike(have["title"], e["title"])):
+                    continue
+                db.execute("INSERT INTO links SELECT ?, ?, ?, ifnull(max(position), -1) + 1, "
+                           "?, ?, NULL, NULL, ?, ? FROM links WHERE show_id = ? AND season = ? "
+                           "AND episode = ?",
+                           (*key, service, kind, e["content_id"], e["url"], *key))
 
 
 def find_show(db, name):

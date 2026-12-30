@@ -158,6 +158,12 @@ def stopped_at(db, show, episode):
     return row["position"] // 1000 if row else None
 
 
+def around(options):
+    """Where to go when there's no next episode: the first, or a daily show's latest."""
+    latest = options[-1][0] if isinstance(options[-1], tuple) else options[-1]
+    return options[-1] if catalog.dated(latest["episode"]) else options[0]
+
+
 def choose(db, show, pick, text=""):
     sid = show["id"]
     if pick == "match":
@@ -182,7 +188,7 @@ def choose(db, show, pick, text=""):
                 here = (e["season"], e["episode"])
                 if here != showing and (here > place or (again and here == place)):
                     return e, link
-        return options[0]  # never started, or finished: from the top
+        return around(options)  # never started, or finished
 
     # Don't drop someone into the second half of a story.
     options = [o for o in options if not LATER_PART.search(o[0]["title"])] or options
@@ -202,10 +208,10 @@ def choose_exact(db, show, season, episode):
         "SELECT * FROM episodes WHERE show_id = ? AND season = ? AND episode = ?",
         (show["id"], season, episode)).fetchone()
     if not row:
-        raise LookupError(f"{show['title']} has no S{season} E{episode}")
+        raise LookupError(f"{show['title']} has no {catalog.code(season, episode)}")
     options = playable(db, show["id"], [row])
     if not options:
-        raise LookupError(f"{show['title']} S{season} E{episode} isn't on your services")
+        raise LookupError(f"{show['title']} {catalog.code(season, episode)} isn't on your services")
     return options[0]
 
 
@@ -271,7 +277,7 @@ def recent(db, show, limit=5):
     def after(e):
         again = e["pick"] == "place" or e["stopped"] is not None
         n = (bisect_left if again else bisect_right)(order, e["here"])
-        return options[n if n < len(options) else 0]
+        return options[n] if n < len(options) else around(options)
 
     runs = []
     for e in events:
@@ -363,7 +369,7 @@ def prepare(name, text="", pick=None, path=catalog.DB, exact=None):
 
 def describe(choice):
     e = choice["episode"]
-    return (f"{choice['show']['title']} S{e['season']} E{e['episode']} "
+    return (f"{choice['show']['title']} {catalog.code(e['season'], e['episode'])} "
             f"{e['title']} on {catalog.NAMES[choice['link']['service']]}")
 
 

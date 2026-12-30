@@ -117,7 +117,7 @@
   #text::placeholder { color: var(--dim); opacity: 1; }
   #list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 32px; position: relative; }
   #list h2 { position: sticky; top: 0; margin: 0; padding: 10px 12px 8px; background: var(--bg); color: var(--dim); font-size: 16px; }
-  #list button { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 8px; width: 100%; padding: 12px; border-radius: 18px; text-align: left; background: none; }
+  #list button { display: grid; grid-template-columns: minmax(28px, auto) 1fr auto; gap: 2px 8px; width: 100%; padding: 12px; border-radius: 18px; text-align: left; background: none; }
   #list button:active { background: var(--press); }
   #list button:focus-visible { outline-offset: -3px; }
   #list button.on { background: var(--panel); box-shadow: inset 0 0 0 2px var(--mark); }
@@ -297,7 +297,7 @@ function drawOn() {
   }
   const at = Math.min(on.position + (on.state === "playing" ? (Date.now() - on.at) / 1000 : 0), on.duration || Infinity);
   $("title").textContent = on.title ? (on.sure ? "" : "Probably ") + on.show : on.show || `Something on ${on.app}`;
-  $("ep").textContent = on.title ? `S${on.season} E${on.episode} ${on.title}` : "";
+  $("ep").textContent = on.title ? `${code(on.season, on.episode)} ${on.title}` : "";
   $("where").textContent = on.show ? on.app : "";
   $("time").textContent = on.live ? (on.state === "paused" ? "Paused" : "Live") : (on.state === "paused" ? "Paused at " : "") + clock(at) + (on.duration ? ` of ${clock(on.duration)}` : "");
   $("bar").hidden = on.live || !on.duration;
@@ -383,6 +383,8 @@ async function loadEpisodes(s) {
   card();
 }
 
+// S2 E10, or 12/29/26 when a date is all we have (see catalog.code).
+const dated = e => e >= 1000000, code = (s, e) => dated(e) ? `${Math.floor(e / 1000) % 100}/${Math.floor(e / 10) % 100}/${String(Math.floor(e / 100000)).padStart(2, "0")}` : `S${s} E${e}`;
 const same = (a, b) => a.season === b.season && a.episode === b.episode;
 const current = () => shows.find(s => s.id === $("show").value);
 
@@ -393,7 +395,7 @@ function card() {
   $("what").textContent = e.title;
   $("about").textContent = e.overview;
   const next = same(s, e), why = {start: "Start here", continue: "Continue", over: "Start over"}[s.why] || "Next up";
-  $("number").replaceChildren(...(next ? [el("b", {textContent: why}), " "] : []), `S${e.season} E${e.episode}`);
+  $("number").replaceChildren(...(next ? [el("b", {textContent: why}), " "] : []), code(e.season, e.episode));
   $("surprise").hidden = !next; $("setPlace").hidden = next;
   $("note").textContent = [e.service && "On " + (SERVICES[e.service] || e.service), next && s.stopped && "Stopped at " + clock(s.stopped), e.seen && "Watched",
     !s.searchable && "Titles may be wrong"].filter(Boolean).join(". ");
@@ -417,10 +419,10 @@ function openGuide() {
       kids.push(h);
     }
     const b = el("button", {disabled: !e.service, className: same(e, sel) ? "on" : "", onclick: () => { sel = {season: e.season, episode: e.episode}; touched = true; card(); $("guide").close(); }},
-      el("span", {className: "number", textContent: e.episode}), el("b", {textContent: e.title}),
+      el("span", {className: "number", textContent: dated(e.episode) ? "" : e.episode}), el("b", {textContent: (dated(e.episode) ? code(0, e.episode) + " " : "") + e.title}),
       el("span", {className: "seen", textContent: e.seen ? "Watched" : ""}),
       el("span", {className: "note about", textContent: [e.overview, !e.service && "Not on your services."].filter(Boolean).join(" ")}));
-    b.words = (e.title + " " + e.overview).toLowerCase();
+    b.words = (e.title + " " + (dated(e.episode) ? code(0, e.episode) : "") + " " + e.overview).toLowerCase();
     kids.push(b);
   }
   $("list").replaceChildren(el("p", {id: "none", hidden: true, textContent: "No episodes match."}), ...kids);
@@ -469,7 +471,7 @@ function when(p) {
 function placeName(p) {
   if (p.by_hand) return "Set by hand";
   const [[a, b], [c, d]] = [p.from, p.to];
-  return (p.sure ? "" : "Probably ") + `S${a} E${b}` + (a !== c ? ` to S${c} E${d}` : b !== d ? ` to E${d}` : "");
+  return (p.sure ? "" : "Probably ") + code(a, b) + (a !== c || dated(d) && b !== d ? ` to ${code(c, d)}` : b !== d ? ` to E${d}` : "");
 }
 async function openRecent() {
   const s = current();
@@ -480,7 +482,7 @@ async function openRecent() {
   $("places").replaceChildren(...list.map(p => el("button", {className: same(p.next, s) ? "on" : "", onclick: () => setPlace(p.next)},
     el("b", {textContent: placeName(p)}), el("span", {className: "note", textContent: when(p)}),
     el("span", {className: "note about", textContent: [{random: "Surprise pick", match: "Search"}[p.pick], p.stopped !== null && `Stopped at ${clock(p.stopped)}`,
-      `Next: S${p.next.season} E${p.next.episode} ${p.next.title}`].filter(Boolean).join(". ")}))));
+      `Next: ${code(p.next.season, p.next.episode)} ${p.next.title}`].filter(Boolean).join(". ")}))));
   if (!list.length) $("places").append(el("p", {textContent: `Nothing yet. Episodes of ${s.title} show up here as you watch them.`}));
   $("recent").showModal();
 }
@@ -547,12 +549,12 @@ $("finder").onsubmit = async ev => {
   if (!r.ok) return tell(r.message, true);
   tell(r.results.length ? "" : "No shows match that title.");
   $("setup").hidden = true; $("found").hidden = false;
-  $("found").replaceChildren(...r.results.map(w => el("button", {disabled: !w.service, onclick: () => w.loose ? openLoose(w) : openShow(w)},
+  $("found").replaceChildren(...r.results.map(w => el("button", {disabled: !w.service, onclick: () => openShow(w)},
     w.poster ? el("img", {className: "poster", src: w.poster, alt: "", loading: "lazy", referrerPolicy: "no-referrer"}) : el("span", {className: "poster"}),
     el("span", {}, el("b", {textContent: w.title + (w.year ? ` (${w.year})` : "")}),
       el("span", {className: "on", textContent: (w.service ? SERVICES[w.service] || w.service : w.on.length ? "Not on your services" : "No direct links for this one") + (w.favorite ? ". In your shows" : "")}),
       el("span", {className: "note about", textContent: w.overview}),
-      ...(w.service && !w.loose ? [] : [el("span", {className: "note else", textContent: w.loose ? "Plays a random episode" : elsewhere(w)})])))));
+      ...(w.service && !w.random ? [] : [el("span", {className: "note else", textContent: w.random ? "Plays a random episode" : elsewhere(w)})])))));
   $("found").scrollTop = 0;
 };
 $("query").oninput = () => {  // cleared: back to your shows and services
@@ -568,10 +570,11 @@ async function openShow(w) {
   const mine = ++asked;
   tell(`Getting the episodes of ${w.title}…`);
   $("found").inert = true;
-  const r = await post("/api/open", {show: w.id});
+  const r = await post("/api/open", {show: w.id, roku: w.loose});
   $("found").inert = false;
   if (mine !== asked) return;  // closed, or searched again
   if (!r.ok) return tell(r.message, true);
+  if (r.services) return openLoose(w, r.services);
   if (!w.favorite) tryOut(w.id);
   localStorage.setItem("show", w.id);
   touched = false; say("");
@@ -579,19 +582,11 @@ async function openShow(w) {
   load(w.id);
 }
 // A show we can start but have no episodes of.
-async function openLoose(w) {
-  const mine = ++asked;
-  tell(`Looking up ${w.title}…`);
-  $("found").inert = true;
-  const r = await post("/api/sources", {roku: w.loose});
-  $("found").inert = false;
-  if (mine !== asked) return;  // closed, or searched again
-  tell(r.ok ? "" : r.message, !r.ok);
-  if (!r.ok) return;
+function openLoose(w, services) {
+  tell("");
   $("looseTitle").textContent = w.title;
-  const many = r.services.length > 1;
-  $("looseService").replaceChildren(...(many ? [new Option("Any service", "")] : []),
-    ...r.services.map(s => new Option(SERVICES[s.service] || s.service, s.service)));
+  $("looseService").replaceChildren(...(services.length > 1 ? [new Option("Any service", "")] : []),
+    ...services.map(s => new Option(SERVICES[s.service] || s.service, s.service)));
   $("startLoose").onsubmit = async ev => {
     ev.preventDefault();
     const service = $("looseService").value || null;

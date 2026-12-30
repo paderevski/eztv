@@ -263,7 +263,7 @@ def describe(now):
     if now["state"] == "unreachable":
         return "can't reach the TV"
     if now["title"]:
-        what = f"{now['show']} S{now['season']} E{now['episode']} {now['title']}"
+        what = f"{now['show']} {catalog.code(now['season'], now['episode'])} {now['title']}"
         what = what if now["sure"] else f"probably {what}"
     else:
         what = now.get("show") or "something"

@@ -15,7 +15,7 @@
     POST /api/key    {"key": "Select"}
     POST /api/search   {"text": "fargo"}                      find new shows
     POST /api/open     {"show": "tt2802850"}                  save its episodes
-    POST /api/sources  {"roku": "<id from a search>"}         for shows without episodes
+                     {"show": "tt0068120", "roku": "<its loose id>"}   if it has one
     POST /api/start    {"roku": "...", "service": "hulu"}     a random one; service is optional
     POST /api/favorite {"show": "tt2802850", "on": true}      in the menu or not
     POST /api/service  {"service": "hbo", "on": true}         yours or not
@@ -26,6 +26,7 @@ Anyone on the home network can use it. Don't expose it to the internet.
 import json
 import sys
 import threading
+import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -73,7 +74,7 @@ def list_shows(also=None):
                 "id": show["imdb_id"], "title": show["title"],
                 "searchable": show["imdb_id"] not in player.ANY_EPISODE_ONLY,
                 "season": e["season"], "episode": e["episode"],
-                "next": f"S{e['season']} E{e['episode']} {e['title']}",
+                "next": f"{catalog.code(e['season'], e['episode'])} {e['title']}",
                 "why": why,
                 "stopped": player.stopped_at(db, show, e) if why == "continue" else None,
                 "service": link["service"], "favorite": bool(show["favorite"]),
@@ -102,6 +103,17 @@ def setup():
                 "THEN substr(title, 5) ELSE title END")],
             "services": [{"id": s, "on": s in mine} for s in names],
             "quota": catalog.setting(db, "quota")}
+
+
+def refresher():
+    """Keep the lists read from services' pages up to date."""
+    while True:
+        try:
+            with closing(player.connect()) as db:
+                finder.refresh(db)
+        except Exception as error:  # try again later whatever happens
+            print(f"refresher: {error!r}")
+        time.sleep(3600)
 
 
 def run(begin, label):
@@ -143,18 +155,6 @@ def request_play(body):
         launching.release()
         raise
     return 202, {"ok": True, "message": f"Starting {label}"}
-
-
-def request_sources(body):
-    if not isinstance(body.get("roku"), str):
-        return 400, {"ok": False, "message": "Which show?"}
-    try:
-        with closing(player.connect()) as db:
-            _, found = rokuweb.choices(db, body["roku"])
-    except LookupError as error:
-        return 404, {"ok": False, "message": str(error)}
-    return 200, {"ok": True, "message": "Ready", "services": [
-        {"service": s, "episodes": len(ids)} for s, ids in found.items()]}
 
 
 def request_start(body):
@@ -199,7 +199,7 @@ def request_place(body):
             player.set_place(db, player.find_show(db, show), *exact)
     except LookupError as error:
         return 404, {"ok": False, "message": str(error)}
-    return 200, {"ok": True, "message": f"S{exact[0]} E{exact[1]} is next"}
+    return 200, {"ok": True, "message": f"{catalog.code(*exact)} is next"}
 
 
 def request_key(body):
@@ -225,17 +225,24 @@ def request_search(body):
 
 
 def request_open(body):
-    show = body.get("show")
-    if not isinstance(show, str):
+    show, roku = body.get("show"), body.get("roku")
+    if not isinstance(show, str) or not isinstance(roku, (str, type(None))):
         return 400, {"ok": False, "message": "Which show?"}
     try:
         with closing(player.connect()) as db:
-            finder.load(db, show)
+            if roku:
+                found = finder.read(db, show, roku)
+                if found:
+                    return 200, {"ok": True, "message": "No episode list", "services": [
+                        {"service": s, "episodes": n} for s, n in found.items()]}
+            else:
+                finder.load(db, show)
             player.choose(db, player.find_show(db, show), "next")  # is there anything to play?
     except finder.FindError as error:
         return 502, {"ok": False, "message": str(error)}
-    except LookupError:
-        return 404, {"ok": False, "message": "None of its episodes are on your services."}
+    except LookupError as error:
+        return 404, {"ok": False, "message": str(error) if roku else
+                     "None of its episodes are on your services."}
     return 200, {"ok": True, "message": "Ready"}
 
 
@@ -302,8 +309,7 @@ class Handler(BaseHTTPRequestHandler):
         action = {"/api/play": request_play, "/api/place": request_place,
                   "/api/key": request_key, "/api/search": request_search,
                   "/api/open": request_open,
-                  "/api/sources": request_sources, "/api/start": request_start,
-                  "/api/favorite": request_favorite,
+                  "/api/start": request_start, "/api/favorite": request_favorite,
                   "/api/service": request_service}.get(self.path)
         if not action:
             return self.reply(404, {"ok": False, "message": "Not found."})
@@ -332,6 +338,7 @@ if __name__ == "__main__":
         repair.tidy(db)  # shows saved by an older version
     print(f"http://localhost:{port}  (Ctrl-C to stop)")
     threading.Thread(target=watcher.run, daemon=True).start()
+    threading.Thread(target=refresher, daemon=True).start()
     try:
         ThreadingHTTPServer(("", port), Handler).serve_forever()
     except KeyboardInterrupt:

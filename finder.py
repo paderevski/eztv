@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 import catalog
+import readers
 import repair
 import rokuweb
 import start
@@ -24,6 +25,7 @@ import start
 API = "https://api.movieofthenight.com/v4"
 KEEP_SEARCH = "-7 days"
 KEEP_SHOW = "-30 days"
+KEEP_LISTS = "-20 hours"  # so a daily show has today's episode
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS searches (
@@ -177,6 +179,9 @@ def search(db, text, kind="series"):
             r["service"] = min((s for s in roku["offers"] if s in mine), default=None,
                                key=catalog.service_rank)
             r["loose"] = roku["id"] if r["service"] else None
+        # Loose shows play at random, unless a service's own page may list the episodes.
+        r["random"] = bool(r["loose"]) and not (
+            {*roku["offers"]} & {*mine} & {*readers.READERS} and r["id"].startswith("tt"))
     return sorted(results, key=lambda r: (repair.plain(r["title"]) != repair.plain(query),
                                           r["service"] is None))
 
@@ -187,7 +192,7 @@ def load(db, imdb_id):
         raise FindError("Which show?")
     saved = db.execute("SELECT *, updated_at > datetime('now', ?) AS fresh "
                        "FROM shows WHERE imdb_id = ?", (KEEP_SHOW, imdb_id)).fetchone()
-    if saved and saved["fresh"]:
+    if saved and (saved["fresh"] or saved["id"].startswith("read:")):
         return
     try:
         show = ask(db, f"/shows/{imdb_id}", series_granularity="episode")
@@ -198,3 +203,48 @@ def load(db, imdb_id):
         raise error if isinstance(error, FindError) else FindError(
             "There are no episodes listed for that show.")
     catalog.fix(db, show["id"])
+
+
+def read(db, imdb_id, roku_id):
+    """Save a loose show's episodes from the services' own pages, if any have a reader.
+
+    Returns {service: how many links Roku has} if none did, so it can still be played at
+    random, or None if the episodes are saved. Raises LookupError.
+    """
+    sid = f"read:{imdb_id}"
+    if db.execute("SELECT 1 FROM shows WHERE id = ? AND updated_at > datetime('now', ?)",
+                  (sid, KEEP_LISTS)).fetchone():
+        return None
+    title, found = rokuweb.choices(db, roku_id)
+    if re.fullmatch(r"tt\d+", imdb_id):
+        lists = readers.lists(title, found)
+        if lists:
+            save_lists(db, imdb_id, title, lists)
+        if lists or db.execute("SELECT 1 FROM shows WHERE id = ?", (sid,)).fetchone():
+            return None
+    return {service: len(ids) for service, ids in found.items()}
+
+
+def save_lists(db, imdb_id, title, lists):
+    catalog.save_lists(db, imdb_id, title, {
+        service: (url, episodes, readers.READERS[service][2])
+        for service, (url, episodes) in lists.items()})
+    catalog.fix(db, f"read:{imdb_id}")
+
+
+def refresh(db):
+    """Read again the lists of shows in the menu that haven't been tried for a while."""
+    due = db.execute("SELECT r.*, s.imdb_id, s.title FROM readings r JOIN shows s "
+                     "ON s.id = r.show_id WHERE s.favorite AND r.at <= datetime('now', ?)",
+                     (KEEP_LISTS,)).fetchall()
+    for r in due:
+        with db:
+            db.execute("UPDATE readings SET at = CURRENT_TIMESTAMP "
+                       "WHERE show_id = ? AND service = ?", (r["show_id"], r["service"]))
+        if r["service"] not in readers.READERS:
+            continue
+        episodes = readers.READERS[r["service"]][1](r["url"])
+        if episodes:
+            save_lists(db, r["imdb_id"], r["title"], {r["service"]: (r["url"], episodes)})
+        else:
+            print(f"{r['title']}: couldn't read {r['url']}, so its episodes there are as before")

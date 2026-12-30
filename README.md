@@ -122,11 +122,17 @@ page's menu or takes it out; its history is kept either way. Searches are saved 
 a week. `GET /api/setup` lists your shows and services and the API requests used.
 
 Some shows aren't in the main source. If roku.com's own search has one on your
-services, the result has a `loose` ID instead. `POST /api/sources` with
-`{"roku": "<that ID>"}` lists the services that have it, and `POST /api/start` plays
-an episode at random, from one `service` if you name it. There's no saying which
-one, so these shows can't be added to the menu or keep your place. That part of roku.com is undocumented; if it
-stops working, search carries on without it.
+services, the result has a `loose` ID. Send that to `/api/open` too, as `roku`, and
+the episodes are read from the public pages of the services that allow it, for now
+Paramount+ and Tubi (see `readers.py`). For the shows in your menu, that's repeated
+once a day. Daily shows go by date, and "next" starts at the latest one.
+
+If no service's page has the episodes, the reply lists `services` instead, and
+`POST /api/start` with the `roku` ID plays one at random, from one `service` if you
+name it. There's no saying which one, so these shows can't go in the menu.
+
+None of these pages are meant for this, so any of it can stop working. Then saved
+episodes stay, and search carries on without the rest.
 
 There is no password. Keep it on your home network.
 
