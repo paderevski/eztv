@@ -21,10 +21,10 @@ from start import ROKU_APP, get_show
 
 DB = Path(__file__).with_name("tv.db")
 
-# Best first. The first four are tested on the Roku; anything not listed
-# (mostly free services with ads) comes after these.
-PREFERRED = ["paramount", "peacock", "netflix", "hulu",
-             "disney", "hbo", "prime", "apple"]
+# Best first. The second line is free services with ads, in a fixed order so a
+# show doesn't hop between them. Anything not listed comes after these.
+PREFERRED = ["paramount", "peacock", "netflix", "hulu", "disney", "hbo", "prime", "apple",
+             "tubi", "roku", "plutotv", "xumoplay"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS shows (
