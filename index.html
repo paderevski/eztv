@@ -18,17 +18,18 @@
   progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: var(--go); }
   progress[hidden] { display: none; }
   #status.error { color: var(--bad); }
-  button, input { font: inherit; color: inherit; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
+  button, input, select { font: inherit; color: inherit; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
   button { padding: 0 14px; cursor: pointer; }
   button:active { opacity: .6; }
   button:disabled { opacity: .45; cursor: default; }
   :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
   .go { background: var(--go); color: var(--go-ink); border-color: var(--go); font-weight: 600; }
-  .show { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
-  h2 { font-size: 18px; margin: 0; }
-  .next { color: var(--dim); margin: 2px 0 12px; overflow-wrap: anywhere; }
-  .row { display: flex; gap: 8px; }
-  .row + form { margin-top: 8px; }
+  #jump { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  #jump[hidden], #find[hidden] { display: none; }
+  label { display: block; color: var(--dim); font-size: 14px; margin-bottom: 4px; }
+  select { width: 100%; padding: 0 12px; font-weight: 600; background: var(--bg); }
+  #next { color: var(--dim); margin: 8px 0 12px; overflow-wrap: anywhere; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; }
   .row > button { flex: 1; }
   form { display: flex; gap: 8px; }
   input { flex: 1; min-width: 0; padding: 0 12px; background: transparent; }
@@ -52,11 +53,23 @@
     <button data-key="InstantReplay">Replay</button><button data-key="Down" aria-label="Down">▼</button><button data-key="Play">Play/Pause</button>
     <button data-key="VolumeDown">Vol −</button><button data-key="PowerOff">Off</button><button data-key="VolumeUp">Vol +</button>
   </div>
-  <div id="shows"></div>
+  <section id="jump" hidden>
+    <label for="show">Quick jump</label>
+    <select id="show"></select>
+    <p id="next"></p>
+    <div class="row">
+      <button id="playNext" class="go">Play next</button>
+      <button id="surprise">Surprise me</button>
+    </div>
+    <form id="find">
+      <input id="text" placeholder="Find one, e.g. christmas" aria-label="Find an episode">
+      <button>Play</button>
+    </form>
+  </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let timer, on = null, seen = "";
+let timer, on = null, seen = "", shows = [];
 
 const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
   return (h ? h + ":" + p(m) : m) + ":" + p(s % 60); };
@@ -81,14 +94,11 @@ async function look() {
   try { on = await (await fetch("/api/now")).json(); on.at = Date.now(); } catch { return; }
   draw();
   const key = [on.state, on.show, on.season, on.episode].join();
-  if (key !== seen) { if (seen) refresh(); seen = key; }
+  if (key !== seen) { if (seen) load(); seen = key; }
 }
 
-// Update the "Next" lines without disturbing a search being typed.
-async function refresh() { if (!document.querySelector("#shows input:focus") && !timer) load(); }
-
 function say(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
-function busy(on) { document.querySelectorAll("#shows button").forEach(b => b.disabled = on); }
+function busy(on) { document.querySelectorAll("#jump button").forEach(b => b.disabled = on); }
 
 async function post(path, body) {
   try {
@@ -114,32 +124,41 @@ async function poll() {
     timer = setTimeout(poll, 1500);
   } else {
     say(s.state === "error" ? s.message : "", s.state === "error");
-    load(); look();
+    busy(false); load(); look();
+    setTimeout(look, 2200);  // the first look can get an answer from before the launch
   }
 }
 
-function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
-
 async function load() {
-  let shows;
   try { shows = await (await fetch("/api/shows")).json(); }
   catch { return say("Can't reach the server.", true); }
-  $("shows").replaceChildren(...shows.map(s => {
-    const card = el("section", {className: "show"},
-      el("h2", {textContent: s.title}),
-      el("p", {className: "next", textContent: `Next: ${s.next} (${s.service})`}),
-      el("div", {className: "row"},
-        el("button", {className: "go", textContent: "Play next", onclick: () => play({show: s.id, pick: "next"})}),
-        el("button", {textContent: "Surprise me", onclick: () => play({show: s.id, pick: "random"})})));
-    if (s.searchable) {
-      const input = el("input", {placeholder: "Find one, e.g. christmas", ariaLabel: "Find an episode of " + s.title});
-      card.append(el("form", {onsubmit: ev => { ev.preventDefault(); if (input.value.trim()) play({show: s.id, text: input.value}); }},
-        input, el("button", {textContent: "Play"})));
-    }
-    return card;
-  }));
+  const list = $("show"), ids = shows.map(s => s.id).join();
+  if (list.dataset.ids !== ids) {  // leave an open menu alone unless shows changed
+    const want = list.value || localStorage.getItem("show");
+    list.replaceChildren(...shows.map(s => new Option(s.title, s.id)));
+    if (shows.some(s => s.id === want)) list.value = want;
+    list.dataset.ids = ids;
+  }
+  pick();
 }
 
+// Show the selected show's details.
+function pick() {
+  const s = shows.find(s => s.id === $("show").value);
+  $("jump").hidden = !s;
+  if (!s) return;
+  $("next").textContent = `Next: ${s.next} (${s.service})`;
+  $("find").hidden = !s.searchable;
+}
+
+$("show").onchange = () => { localStorage.setItem("show", $("show").value); $("text").value = ""; pick(); };
+$("playNext").onclick = () => play({show: $("show").value, pick: "next"});
+$("surprise").onclick = () => play({show: $("show").value, pick: "random"});
+$("find").onsubmit = ev => {
+  ev.preventDefault();
+  const text = $("text").value.trim();
+  if (text) play({show: $("show").value, text});
+};
 $("remote").onclick = async ev => {
   const key = ev.target.dataset.key;
   if (!key) return;
