@@ -73,13 +73,19 @@
   #head :focus-visible { outline-width: 2px; outline-offset: -5px; }
   #line { display: flex; align-items: center; margin-top: -8px; padding-left: 14px; pointer-events: none; color: var(--dim); }
   #number { flex: 1; font-size: 14px; }
+  #number b { margin-right: 4px; font-weight: 600; color: var(--ink); }
   #line button { pointer-events: auto; padding: 0 12px; font-weight: 600; background: none; color: var(--mark); }
   #line button:active { background: var(--press); }
   #pick { display: block; width: 100%; padding: 0 14px 12px; text-align: left; background: none; }
   #pick:active { background: var(--press); }
   #pick span { display: block; }
-  #what { font-weight: 600; overflow-wrap: anywhere; }
-  #pick #about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin: 2px 0 4px; font-size: 14px; color: var(--dim); }
+  /* Always the same height, so the buttons below stay put. Taller screens get more of the description. */
+  #pick { --lines: 3; }
+  @media (min-height: 720px) { #pick { --lines: 5; } }
+  #what, #pick #note { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #what { font-weight: 600; }
+  #pick #about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; min-height: calc(var(--lines) * 1lh); margin: 2px 0 4px; font-size: 14px; color: var(--dim); }
+  #pick #note { min-height: 1lh; }
   .row { display: flex; gap: 8px; padding: 0 14px 8px; }
   .row button, #add { position: relative; min-height: 38px; padding: 0 6px; white-space: nowrap; border-radius: 12px; font-size: 14px; font-weight: 600; }
   .row button::after, #add::after { content: ""; position: absolute; inset: -4px; }  /* easier to tap than it looks */
@@ -336,19 +342,19 @@ const current = () => shows.find(s => s.id === $("show").value);
 function card() {
   const s = current(), e = episodes.find(e => same(e, sel));
   if (!e) return;
-  $("number").textContent = `${seasonName(e.season)}, episode ${e.episode}`;
   $("what").textContent = e.title;
   $("about").textContent = e.overview;
-  const next = same(s, e);
+  const next = same(s, e), why = {start: "Start here", continue: "Continue", over: "Start over"}[s.why] || "Next up";
+  $("number").replaceChildren(...(next ? [el("b", {textContent: why}), " "] : []), `S${e.season} E${e.episode}`);
   $("surprise").hidden = !next; $("setPlace").hidden = next;
-  $("note").textContent = [e.service ? (next ? "Next up on " : "On ") + (SERVICES[e.service] || e.service) : next && "Next up", e.seen && "Watched",
-    !s.searchable && "Titles may not match what plays"].filter(Boolean).join(". ");
+  $("note").textContent = [e.service && "On " + (SERVICES[e.service] || e.service), next && s.stopped && "Stopped at " + clock(s.stopped), e.seen && "Watched",
+    !s.searchable && "Titles may be wrong"].filter(Boolean).join(". ");
 }
 
 const SERVICES = {netflix: "Netflix", hulu: "Hulu", peacock: "Peacock", paramount: "Paramount+", prime: "Prime Video", disney: "Disney+", hbo: "HBO Max", apple: "Apple TV",
   roku: "The Roku Channel", tubi: "Tubi", plutotv: "Pluto TV", pbs: "PBS", xumoplay: "Xumo Play", plex: "Plex", hoopla: "Hoopla", discovery: "Discovery+", britbox: "BritBox", curiosity: "CuriosityStream",
-  "prime:hbomaxus": "HBO Max on Prime Video", "prime:cbsaacf": "Paramount+ on Prime Video", "prime:peacockus": "Peacock on Prime Video", "prime:discoveryplus": "Discovery+ on Prime Video",
-  "prime:amcplus": "AMC+ on Prime Video", "prime:epix": "MGM+ on Prime Video", "prime:cinemax": "Cinemax on Prime Video", "prime:foxonebroadcastus": "Fox One on Prime Video"};
+  "prime:hbomaxus": "HBO Max via Prime", "prime:cbsaacf": "Paramount+ via Prime", "prime:peacockus": "Peacock via Prime", "prime:discoveryplus": "Discovery+ via Prime",
+  "prime:amcplus": "AMC+ via Prime", "prime:epix": "MGM+ via Prime", "prime:cinemax": "Cinemax via Prime", "prime:foxonebroadcastus": "Fox One via Prime"};
 function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
 const seasonName = n => n ? "Season " + n : "Specials";
 

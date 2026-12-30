@@ -130,6 +130,34 @@ def on_now(db, show_id):
     return None
 
 
+def last_place(db, show_id):
+    """The play that says where you are. One-off random and match plays don't."""
+    return db.execute(
+        "SELECT * FROM plays WHERE show_id = ? "
+        "AND pick IN ('next', 'chosen', 'mark', 'place') ORDER BY id DESC LIMIT 1",
+        (show_id,)).fetchone()
+
+
+def why_next(db, show, episode):
+    """What the next episode is to you: start, continue, next, or over (from the top)."""
+    last = last_place(db, show["id"])
+    if not last:
+        return "start"
+    here, place = (episode["season"], episode["episode"]), (last["season"], last["episode"])
+    if here == place and last["pick"] != "place":
+        return "continue"
+    return "over" if here < place else "next"
+
+
+def stopped_at(db, show, episode):
+    """Seconds into an episode when it was last on the TV, or None."""
+    row = db.execute(
+        "SELECT position FROM sessions WHERE show_id = ? AND season = ? AND episode = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (show["id"], episode["season"], episode["episode"])).fetchone()
+    return row["position"] // 1000 if row else None
+
+
 def choose(db, show, pick, text=""):
     sid = show["id"]
     if pick == "match":
@@ -144,11 +172,8 @@ def choose(db, show, pick, text=""):
         raise LookupError(f"nothing playable in {show['title']}"
                           + (f" for {text!r}" if text else ""))
 
-    if pick == "next":  # one-off random and match plays don't move your place
-        last = db.execute(
-            "SELECT * FROM plays WHERE show_id = ? "
-            "AND pick IN ('next', 'chosen', 'mark', 'place') ORDER BY id DESC LIMIT 1", (sid,)
-        ).fetchone()
+    if pick == "next":
+        last = last_place(db, sid)
         if last:
             place = (last["season"], last["episode"])
             again = last["pick"] == "place" or abandoned(db, last)

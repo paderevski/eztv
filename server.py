@@ -60,11 +60,14 @@ def list_shows(also=None):
                 e, link = player.choose(db, show, "next")
             except LookupError:
                 continue
+            why = player.why_next(db, show, e)
             shows.append({
                 "id": show["imdb_id"], "title": show["title"],
                 "searchable": show["imdb_id"] not in player.ANY_EPISODE_ONLY,
                 "season": e["season"], "episode": e["episode"],
                 "next": f"S{e['season']} E{e['episode']} {e['title']}",
+                "why": why,
+                "stopped": player.stopped_at(db, show, e) if why == "continue" else None,
                 "service": link["service"], "favorite": bool(show["favorite"]),
             })
     return sorted(shows, key=lambda s: s["title"].removeprefix("The "))
