@@ -18,7 +18,14 @@
                      {"show": "tt0068120", "roku": "<its loose id>"}   if it has one
     POST /api/start    {"roku": "...", "service": "hulu"}     a random one; service is optional
     POST /api/favorite {"show": "tt2802850", "on": true}      in the menu or not
+    GET  /api/users
+    POST /api/user     {"name": "Sam"}                        add someone
+                     {"id": 2, "name": "Samantha"}            rename them
+                     {"id": 2, "remove": true}                with their history
     POST /api/service  {"service": "hbo", "on": true}         yours or not
+
+Send an X-User header with an ID from /api/users to act as that person; without one
+it's the first. Services, episodes and the TV are shared. There are no passwords.
 
 Anyone on the home network can use it. Don't expose it to the internet.
 """
@@ -49,6 +56,8 @@ MANIFEST = {"name": "eztv", "start_url": "/", "display": "standalone",
 KEYS = {"Up", "Down", "Left", "Right", "Select", "Back", "Home", "Play",
         "InstantReplay", "VolumeUp", "VolumeDown", "PowerOff"}
 
+GONE = {"ok": False, "gone": True, "message": "That person was removed. Choose who you are."}
+
 launching = threading.Lock()  # one launch at a time
 changing = threading.Lock()  # one change of services at a time
 status = {"state": "idle", "message": ""}
@@ -59,12 +68,21 @@ def set_status(state, message):
     status = {"state": state, "message": message}
 
 
-def list_shows(also=None):
+def connect(user=None):
+    """The database as someone sees it; the first user if nobody's named."""
+    db = player.connect()
+    db.user = user or db.user
+    return closing(db)
+
+
+def list_shows(also=None, user=None):
     """The shows in the menu, plus one that isn't, if asked."""
-    with closing(player.connect()) as db:
+    with connect(user) as db:
         shows = []
         for show in db.execute(
-                "SELECT * FROM shows WHERE favorite OR imdb_id = ?", (also,)).fetchall():
+                """SELECT * FROM (SELECT s.*, EXISTS (SELECT 1 FROM favorites f
+                   WHERE f.show_id = s.id AND f.user_id = ?) AS favorite FROM shows s)
+                   WHERE favorite OR imdb_id = ?""", (db.user, also)).fetchall():
             try:
                 e, link = player.choose(db, show, "next")
             except LookupError:
@@ -82,25 +100,26 @@ def list_shows(also=None):
     return sorted(shows, key=lambda s: s["title"].removeprefix("The "))
 
 
-def list_episodes(name):
-    with closing(player.connect()) as db:
+def list_episodes(name, user=None):
+    with connect(user) as db:
         return player.episode_list(db, player.find_show(db, name))
 
 
-def list_recent(name):
-    with closing(player.connect()) as db:
+def list_recent(name, user=None):
+    with connect(user) as db:
         return player.recent(db, player.find_show(db, name))
 
 
-def setup():
-    with closing(player.connect()) as db:
+def setup(user=None):
+    with connect(user) as db:
         mine = catalog.my_services(db)
         names = sorted([*start.ROKU_APP, *catalog.ADDONS], key=catalog.service_rank)
         return {
             "shows": [dict(r) for r in db.execute(
                 "SELECT imdb_id AS id, title, first_year AS year FROM shows "
-                "WHERE favorite ORDER BY CASE WHEN title LIKE 'The %' "
-                "THEN substr(title, 5) ELSE title END")],
+                "JOIN favorites ON show_id = id WHERE user_id = ? "
+                "ORDER BY CASE WHEN title LIKE 'The %' "
+                "THEN substr(title, 5) ELSE title END", (db.user,))],
             "services": [{"id": s, "on": s in mine} for s in names],
             "quota": catalog.setting(db, "quota")}
 
@@ -109,7 +128,7 @@ def refresher():
     """Keep the lists read from services' pages up to date."""
     while True:
         try:
-            with closing(player.connect()) as db:
+            with connect() as db:
                 finder.refresh(db)
         except Exception as error:  # try again later whatever happens
             print(f"refresher: {error!r}")
@@ -128,7 +147,7 @@ def run(begin, label):
         launching.release()
 
 
-def request_play(body):
+def request_play(body, user=None):
     """Choose now and launch in the background, so callers get a quick answer."""
     show, text, pick = (body.get(k) or "" for k in ("show", "text", "pick"))
     if not all(isinstance(v, str) for v in (show, text, pick)) or not show.strip():
@@ -143,7 +162,7 @@ def request_play(body):
     if not launching.acquire(blocking=False):
         return 409, {"ok": False, "message": "Still starting the last one."}
     try:
-        choice = player.prepare(show, text.strip(), pick or None, exact=exact)
+        choice = player.prepare(show, text.strip(), pick or None, exact=exact, user=user)
         label = player.describe(choice)
         set_status("starting", label)
         threading.Thread(target=run, args=(lambda: player.start_choice(choice), label),
@@ -157,7 +176,7 @@ def request_play(body):
     return 202, {"ok": True, "message": f"Starting {label}"}
 
 
-def request_start(body):
+def request_start(body, user=None):
     """Play something from a show we have no episodes of. It moves nobody's place."""
     roku, service = body.get("roku"), body.get("service")
     if not isinstance(roku, str) or not isinstance(service, (str, type(None))):
@@ -165,7 +184,7 @@ def request_start(body):
     if not launching.acquire(blocking=False):
         return 409, {"ok": False, "message": "Still starting the last one."}
     try:
-        with closing(player.connect()) as db:
+        with connect(user) as db:
             title, found = rokuweb.choices(db, roku)
             service, content_id = rokuweb.surprise(db, found, service)
         label = f"{title} on {catalog.NAMES[service]}"
@@ -174,7 +193,7 @@ def request_start(body):
             ok, message = player.start_link({"service": service, "content_id": content_id})
             if ok:
                 watcher.started(start.ROKU_APP[service], title)
-                with closing(player.connect()) as db:
+                with connect(user) as db:
                     rokuweb.log(db, content_id)
             return ok, message
 
@@ -189,20 +208,20 @@ def request_start(body):
     return 202, {"ok": True, "message": f"Starting {label}"}
 
 
-def request_place(body):
+def request_place(body, user=None):
     show, *exact = (body.get(k) for k in ("show", "season", "episode"))
     if (not isinstance(show, str) or not show.strip()
             or not all(type(n) is int for n in exact)):
         return 400, {"ok": False, "message": "Send a show, season and episode."}
     try:
-        with closing(player.connect()) as db:
+        with connect(user) as db:
             player.set_place(db, player.find_show(db, show), *exact)
     except LookupError as error:
         return 404, {"ok": False, "message": str(error)}
     return 200, {"ok": True, "message": f"{catalog.code(*exact)} is next"}
 
 
-def request_key(body):
+def request_key(body, user=None):
     name = body.get("key")
     if not isinstance(name, str) or name not in KEYS:
         return 400, {"ok": False, "message": "Unknown key."}
@@ -213,23 +232,23 @@ def request_key(body):
     return 200, {"ok": True, "message": name}
 
 
-def request_search(body):
+def request_search(body, user=None):
     text = body.get("text")
     if not isinstance(text, str) or not 2 <= len(text.strip()) <= 100:
         return 400, {"ok": False, "message": "Type at least two letters of a title."}
     try:
-        with closing(player.connect()) as db:
+        with connect(user) as db:
             return 200, {"ok": True, "results": finder.search(db, text)}
     except finder.FindError as error:
         return 502, {"ok": False, "message": str(error)}
 
 
-def request_open(body):
+def request_open(body, user=None):
     show, roku = body.get("show"), body.get("roku")
     if not isinstance(show, str) or not isinstance(roku, (str, type(None))):
         return 400, {"ok": False, "message": "Which show?"}
     try:
-        with closing(player.connect()) as db:
+        with connect(user) as db:
             if roku:
                 found = finder.read(db, show, roku)
                 if found:
@@ -246,25 +265,49 @@ def request_open(body):
     return 200, {"ok": True, "message": "Ready"}
 
 
-def request_favorite(body):
+def request_favorite(body, user=None):
     show, on = body.get("show"), body.get("on")
     if not isinstance(show, str) or type(on) is not bool:
         return 400, {"ok": False, "message": "Send a show, and on as true or false."}
     try:
-        with closing(player.connect()) as db:
+        with connect(user) as db:
             catalog.set_favorite(db, show, on)
     except LookupError as error:
         return 404, {"ok": False, "message": str(error)}
     return 200, {"ok": True, "message": "Added" if on else "Removed"}
 
 
-def request_service(body):
+def list_users():
+    with connect() as db:
+        return catalog.users(db)
+
+
+def request_user(body, user=None):
+    """Add someone, or rename or remove the one with an ID."""
+    name, who = body.get("name"), body.get("id")
+    remove = body.get("remove") is True
+    if not (remove or isinstance(name, str)) or not (type(who) is int or who is None and not remove):
+        return 400, {"ok": False, "message": "Send a name, or an id to remove."}
+    with changing, connect() as db:
+        if who is not None and who not in [u["id"] for u in catalog.users(db)]:
+            return 404, {"ok": False, "message": "That person was already removed."}
+        try:
+            if remove:
+                player.remove_user(db, who)
+            else:
+                who = catalog.save_user(db, name, who)
+        except ValueError as error:
+            return 400, {"ok": False, "message": str(error)}
+    return 200, {"ok": True, "message": "Removed" if remove else "Saved", "id": who}
+
+
+def request_service(body, user=None):
     name, on = body.get("service"), body.get("on")
     if not isinstance(name, str) or type(on) is not bool:
         return 400, {"ok": False, "message": "Send a service, and on as true or false."}
     if name not in start.ROKU_APP and name not in catalog.ADDONS:
         return 404, {"ok": False, "message": "Unknown service."}
-    with changing, closing(player.connect()) as db:
+    with changing, connect() as db:
         mine = [s for s in catalog.my_services(db) if s != name]
         catalog.save_setting(db, "services", mine + [name] if on else mine)
     return 200, {"ok": True, "message": name}
@@ -280,12 +323,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def user(self):
+        """Who's asking: an ID, None if they don't say, or False if that person is gone."""
+        said = self.headers.get("X-User")
+        if not said:
+            return None
+        return said.isdecimal() and int(said) in [u["id"] for u in list_users()] and int(said)
+
     def do_GET(self):
         url = urlsplit(self.path)
+        user = self.user()
+        if user is False:
+            return self.reply(410, GONE)
         lists = {"/api/episodes": list_episodes, "/api/recent": list_recent}
         if url.path in lists:
             try:
-                self.reply(200, lists[url.path](parse_qs(url.query).get("show", [""])[0]))
+                self.reply(200, lists[url.path](parse_qs(url.query).get("show", [""])[0], user))
             except LookupError as error:
                 self.reply(404, {"ok": False, "message": str(error)})
         elif self.path == "/":
@@ -295,9 +348,11 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/manifest.json":
             self.reply(200, MANIFEST)
         elif url.path == "/api/shows":
-            self.reply(200, list_shows(parse_qs(url.query).get("also", [None])[0]))
+            self.reply(200, list_shows(parse_qs(url.query).get("also", [None])[0], user))
         elif self.path == "/api/setup":
-            self.reply(200, setup())
+            self.reply(200, setup(user))
+        elif self.path == "/api/users":
+            self.reply(200, list_users())
         elif self.path == "/api/status":
             self.reply(200, status)
         elif self.path == "/api/now":
@@ -310,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/api/key": request_key, "/api/search": request_search,
                   "/api/open": request_open,
                   "/api/start": request_start, "/api/favorite": request_favorite,
-                  "/api/service": request_service}.get(self.path)
+                  "/api/service": request_service, "/api/user": request_user}.get(self.path)
         if not action:
             return self.reply(404, {"ok": False, "message": "Not found."})
         # Requiring JSON stops other websites from posting here via your browser.
@@ -325,7 +380,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.reply(400, {"ok": False, "message": "Bad JSON."})
-        self.reply(*action(body))
+        user = self.user()
+        self.reply(*((410, GONE) if user is False else action(body, user)))
 
     def log_message(self, format, *args):
         if self.path not in ("/api/status", "/api/now"):
@@ -334,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
-    with closing(player.connect()) as db:
+    with connect() as db:
         repair.tidy(db)  # shows saved by an older version
     print(f"http://localhost:{port}  (Ctrl-C to stop)")
     threading.Thread(target=watcher.run, daemon=True).start()

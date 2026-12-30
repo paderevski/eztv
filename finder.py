@@ -168,7 +168,9 @@ def search(db, text, kind="series"):
                        (query, kind, json.dumps(results),  # half an answer keeps for a day
                         "-6 days" if None in (others[0], shows[0]) else "0 days"))
     mine = catalog.my_services(db)  # now, so a change of services needs no new search
-    favorites = {r["imdb_id"] for r in db.execute("SELECT imdb_id FROM shows WHERE favorite")}
+    favorites = {r["imdb_id"] for r in db.execute(
+        "SELECT s.imdb_id FROM shows s JOIN favorites f ON f.show_id = s.id "
+        "WHERE f.user_id = ?", (db.user,))}
     for r in results:
         r["service"] = min((s for s in r.pop("offers") if s in mine), default=None,
                            key=catalog.service_rank)
@@ -233,9 +235,10 @@ def save_lists(db, imdb_id, title, lists):
 
 
 def refresh(db):
-    """Read again the lists of shows in the menu that haven't been tried for a while."""
+    """Read again the lists of shows in anyone's menu that haven't been tried for a while."""
     due = db.execute("SELECT r.*, s.imdb_id, s.title FROM readings r JOIN shows s "
-                     "ON s.id = r.show_id WHERE s.favorite AND r.at <= datetime('now', ?)",
+                     "ON s.id = r.show_id WHERE r.show_id IN (SELECT show_id FROM favorites) "
+                     "AND r.at <= datetime('now', ?)",
                      (KEEP_LISTS,)).fetchall()
     for r in due:
         with db:

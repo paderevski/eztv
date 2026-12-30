@@ -9,6 +9,9 @@ from, in order:
 
 Anything else is still recorded, without a title.
 
+Only what was started here goes in someone's history: whoever launched it, and any
+autoplay after that. Things started with the remote are nobody's.
+
 Some apps (Prime Video, at least sometimes) don't report a length. Then a new
 episode can only be told from an ad by its position, so it takes a few minutes.
 """
@@ -178,20 +181,21 @@ def record(db, snap, now):
                 source, episode, pick = identify(db, prev, snap, restarted, now)
             sid = db.execute(
                 """INSERT INTO sessions (app_id, app, show_id, season, episode, source,
-                   pick, duration, position, started_at, last_seen, live)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   pick, duration, position, started_at, last_seen, live, user_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (app, snap["app"], *episode, source, pick, duration, position,
-                 now, now, snap["live"])).lastrowid
+                 now, now, snap["live"],
+                 prev["user_id"] if source == "autoplay" else None)).lastrowid
         if launched:
             db.execute(
                 """UPDATE sessions SET show_id = ?, season = ?, episode = ?,
-                   source = 'launch', pick = ?, play_id = ? WHERE id = ?""",
+                   source = 'launch', pick = ?, play_id = ?, user_id = ? WHERE id = ?""",
                 (launched["show_id"], launched["season"], launched["episode"],
-                 launched["pick"], launched["id"], sid))
+                 launched["pick"], launched["id"], launched["user_id"], sid))
 
         if other:  # whatever we guessed, it isn't an episode we know
             db.execute("UPDATE sessions SET show_id = NULL, season = NULL, episode = NULL, "
-                       "source = NULL, pick = NULL WHERE id = ?", (sid,))
+                       "source = NULL, pick = NULL, user_id = NULL WHERE id = ?", (sid,))
             other["session"] = sid
 
         row = db.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
@@ -201,7 +205,7 @@ def record(db, snap, now):
             done = not row["live"] and row["watched"] >= player.FINISHED_SECONDS
         if done and not row["finished"]:
             play_id = row["play_id"]
-            if row["show_id"] and not play_id:  # watched without us launching it
+            if row["show_id"] and row["user_id"] and not play_id:  # an autoplay
                 play_id = log_seen(db, row)
             db.execute("UPDATE sessions SET finished = 1, play_id = ? WHERE id = ?",
                        (play_id, sid))
@@ -212,10 +216,11 @@ def log_seen(db, row):
     links = catalog.episode_links(db, row["show_id"], row["season"], row["episode"], True)
     link = next((l for l in links if start.ROKU_APP[l["service"]] == row["app_id"]), None)
     return db.execute(
-        """INSERT INTO plays (show_id, season, episode, pick, service, content_id)
-           VALUES (?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO plays (show_id, season, episode, pick, service, content_id, user_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (row["show_id"], row["season"], row["episode"], row["pick"],
-         SERVICE.get(row["app_id"]), link["content_id"] if link else None)).lastrowid
+         SERVICE.get(row["app_id"]), link["content_id"] if link else None,
+         row["user_id"])).lastrowid
 
 
 def look(db, now=None):

@@ -7,7 +7,8 @@
     python player.py history
     python player.py now                         # what's on the TV
 
-Add --dry to a play command to see the choice without touching the TV.
+Add --dry to a play command to see the choice without touching the TV. These use the
+first user's history; other users have the web page.
 """
 
 import random
@@ -45,7 +46,8 @@ CREATE TABLE IF NOT EXISTS plays (
                                             -- mark: seen up to here; place: this is next
     service     TEXT,
     content_id  TEXT,                       -- identifies what really played
-    played_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    played_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    user_id     INTEGER                     -- whose history it's in
 );
 -- Everything seen on the TV, whoever started it. Written by watcher.py.
 CREATE TABLE IF NOT EXISTS sessions (
@@ -64,7 +66,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     finished    INTEGER NOT NULL DEFAULT 0,
     started_at  INTEGER NOT NULL,           -- Unix time
     last_seen   INTEGER NOT NULL,
-    live        INTEGER NOT NULL DEFAULT 0
+    live        INTEGER NOT NULL DEFAULT 0,
+    user_id     INTEGER                     -- who started it here; NULL if by remote
 );
 """
 
@@ -72,9 +75,33 @@ CREATE TABLE IF NOT EXISTS sessions (
 def connect(path=catalog.DB):
     db = catalog.connect(path)
     db.executescript(SCHEMA)
-    if "live" not in [c["name"] for c in db.execute("PRAGMA table_info(sessions)")]:
+    if "live" not in catalog.columns(db, "sessions"):
         db.execute("ALTER TABLE sessions ADD COLUMN live INTEGER NOT NULL DEFAULT 0")
+    old = [t for t in ("plays", "sessions", "roku_plays")
+           if "user_id" not in (catalog.columns(db, t) or ["user_id"])]  # may not exist yet
+    if old:  # from before there were users
+        db.execute("BEGIN IMMEDIATE")
+        with db:
+            for table in old:
+                if "user_id" not in catalog.columns(db, table):  # nobody else just did it
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER")
+                    db.execute(f"UPDATE {table} SET user_id = ?", (db.user,))
     return db
+
+
+def remove_user(db, user):
+    """Delete someone, with their menu and history. Raises ValueError for the last one."""
+    with db:
+        if db.execute("SELECT count(*) FROM users").fetchone()[0] < 2:
+            raise ValueError("There has to be someone.")
+        # What was on the TV stays, as nobody's. It mustn't point at plays that are gone,
+        # because their numbers get used again.
+        db.execute("UPDATE sessions SET user_id = NULL, play_id = NULL WHERE user_id = ? "
+                   "OR play_id IN (SELECT id FROM plays WHERE user_id = ?)", (user, user))
+        db.execute("DELETE FROM plays WHERE user_id = ?", (user,))
+        if catalog.columns(db, "roku_plays"):
+            db.execute("DELETE FROM roku_plays WHERE user_id = ?", (user,))
+        db.execute("DELETE FROM users WHERE id = ?", (user,))  # favorites go with it
 
 
 def words(text):
@@ -89,8 +116,9 @@ def find_show(db, name):
     query = words(name)
     imdb_id = name if re.fullmatch(r"tt\d+", name) else ALIASES.get(" ".join(query))
     shows = db.execute(
-        """SELECT s.*, (SELECT max(id) FROM plays p WHERE p.show_id = s.id) AS last
-           FROM shows s"""
+        """SELECT s.*, (SELECT max(id) FROM plays p WHERE p.show_id = s.id AND p.user_id = :me)
+           AS last, EXISTS (SELECT 1 FROM favorites f WHERE f.show_id = s.id AND f.user_id = :me)
+           AS favorite FROM shows s""", {"me": db.user}
     ).fetchall()
     if imdb_id:
         found = [s for s in shows if s["imdb_id"] == imdb_id]
@@ -116,16 +144,16 @@ def abandoned(db, play):
     """True if the watcher saw this play stop early and it isn't still on."""
     row = db.execute(
         """SELECT count(*) AS n, max(finished) AS finished, max(last_seen) AS seen
-           FROM sessions WHERE show_id = ? AND season = ? AND episode = ?
+           FROM sessions WHERE show_id = ? AND season = ? AND episode = ? AND user_id = ?
            AND id >= (SELECT min(id) FROM sessions WHERE play_id = ?)""",
-        (play["show_id"], play["season"], play["episode"], play["id"])).fetchone()
+        (play["show_id"], play["season"], play["episode"], db.user, play["id"])).fetchone()
     return bool(row["n"]) and not row["finished"] and time.time() - row["seen"] > 120
 
 
 def on_now(db, show_id):
-    """(season, episode) of this show if it's on the TV, else None."""
+    """(season, episode) of this show if you have it on the TV, else None."""
     row = db.execute("SELECT * FROM sessions ORDER BY id DESC LIMIT 1").fetchone()
-    if row and row["show_id"] == show_id and time.time() - row["last_seen"] <= 120:
+    if row and row["show_id"] == show_id and row["user_id"] == db.user and time.time() - row["last_seen"] <= 120:
         return row["season"], row["episode"]
     return None
 
@@ -133,9 +161,9 @@ def on_now(db, show_id):
 def last_place(db, show_id):
     """The play that says where you are. One-off random and match plays don't."""
     return db.execute(
-        "SELECT * FROM plays WHERE show_id = ? "
+        "SELECT * FROM plays WHERE show_id = ? AND user_id = ? "
         "AND pick IN ('next', 'chosen', 'mark', 'place') ORDER BY id DESC LIMIT 1",
-        (show_id,)).fetchone()
+        (show_id, db.user)).fetchone()
 
 
 def why_next(db, show, episode):
@@ -153,8 +181,8 @@ def stopped_at(db, show, episode):
     """Seconds into an episode when it was last on the TV, or None."""
     row = db.execute(
         "SELECT position FROM sessions WHERE show_id = ? AND season = ? AND episode = ? "
-        "ORDER BY id DESC LIMIT 1",
-        (show["id"], episode["season"], episode["episode"])).fetchone()
+        "AND user_id = ? ORDER BY id DESC LIMIT 1",
+        (show["id"], episode["season"], episode["episode"], db.user)).fetchone()
     return row["position"] // 1000 if row else None
 
 
@@ -194,7 +222,8 @@ def choose(db, show, pick, text=""):
     options = [o for o in options if not LATER_PART.search(o[0]["title"])] or options
     played = {r["content_id"]: r for r in db.execute(
         "SELECT content_id, max(played_at) AS last, max(id) AS id FROM plays "
-        "WHERE show_id = ? AND content_id IS NOT NULL GROUP BY content_id", (sid,))}
+        "WHERE show_id = ? AND user_id = ? AND content_id IS NOT NULL GROUP BY content_id",
+        (sid, db.user))}
     cutoff = db.execute("SELECT datetime('now', ?)", (RECENT,)).fetchone()[0]
     fresh = [o for o in options if o[1]["content_id"] not in played
              or played[o[1]["content_id"]]["last"] < cutoff]
@@ -228,13 +257,16 @@ def episode_list(db, show):
                               < catalog.service_rank(service[key])):
             service[key] = offer
     seen = {tuple(r) for r in db.execute(
-        """SELECT season, episode FROM sessions WHERE show_id = ? AND finished = 1
+        """SELECT season, episode FROM sessions WHERE show_id = ? AND user_id = ?
+           AND finished = 1
            UNION
-           SELECT season, episode FROM plays WHERE show_id = ? AND pick NOT IN ('mark', 'place')
+           SELECT season, episode FROM plays WHERE show_id = ? AND user_id = ?
+           AND pick NOT IN ('mark', 'place')
            AND id NOT IN (SELECT play_id FROM sessions WHERE play_id IS NOT NULL)""",
-        (sid, sid))}
+        (sid, db.user, sid, db.user))}
     marks = [tuple(r) for r in db.execute(
-        "SELECT season, episode FROM plays WHERE show_id = ? AND pick = 'mark'", (sid,))]
+        "SELECT season, episode FROM plays WHERE show_id = ? AND user_id = ? AND pick = 'mark'",
+        (sid, db.user))]
     upto = max(marks, default=(-1, -1))
     return [{"season": e["season"], "episode": e["episode"], "title": e["title"],
              "overview": e["overview"] or "",
@@ -257,7 +289,8 @@ def recent(db, show, limit=5):
         return []
     order = [(e["season"], e["episode"]) for e in options]
     events = []
-    for s in db.execute("SELECT * FROM sessions WHERE show_id = ?", (sid,)):
+    for s in db.execute("SELECT * FROM sessions WHERE show_id = ? AND user_id = ?",
+                        (sid, db.user)):
         on = now - s["last_seen"] <= 120
         if s["finished"] or on or s["watched"] >= 60:  # else just a glance
             events.append({
@@ -267,8 +300,8 @@ def recent(db, show, limit=5):
                 "stopped": None if s["finished"] or on else s["position"] // 1000})
     for p in db.execute(
         """SELECT *, CAST(strftime('%s', played_at) AS INTEGER) AS at FROM plays
-           WHERE show_id = ? AND id NOT IN
-           (SELECT play_id FROM sessions WHERE play_id IS NOT NULL)""", (sid,)):
+           WHERE show_id = ? AND user_id = ? AND id NOT IN
+           (SELECT play_id FROM sessions WHERE play_id IS NOT NULL)""", (sid, db.user)):
         events.append({"at": p["at"], "began": p["at"], "on": False, "sure": True,
                        "here": (p["season"], p["episode"]), "pick": p["pick"],
                        "stopped": None})
@@ -350,21 +383,22 @@ def launch(link, timeout=45):
 def log(db, show_id, season, episode, pick, link=None):
     with db:
         db.execute(
-            "INSERT INTO plays (show_id, season, episode, pick, service, content_id) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO plays (show_id, season, episode, pick, service, content_id, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (show_id, season, episode, pick,
-             link["service"] if link else None, link["content_id"] if link else None),
+             link["service"] if link else None, link["content_id"] if link else None, db.user),
         )
 
 
-def prepare(name, text="", pick=None, path=catalog.DB, exact=None):
+def prepare(name, text="", pick=None, path=catalog.DB, exact=None, user=None):
     """Choose what to play, without touching the TV. exact is (season, episode)."""
     pick = "chosen" if exact else pick or ("match" if text else "next")
     with closing(connect(path)) as db:
+        db.user = user or db.user
         show = find_show(db, name)
         episode, link = (choose_exact(db, show, *exact) if exact
                          else choose(db, show, pick, text))
-    return {"show": show, "episode": episode, "link": link, "pick": pick}
+    return {"show": show, "episode": episode, "link": link, "pick": pick, "user": user}
 
 
 def describe(choice):
@@ -394,6 +428,7 @@ def start_choice(choice, path=catalog.DB):
     if not ok:
         return ok, message
     with closing(connect(path)) as db:
+        db.user = choice.get("user") or db.user
         log(db, choice["show"]["id"], choice["episode"]["season"],
             choice["episode"]["episode"], choice["pick"], choice["link"])
     return ok, message
@@ -428,7 +463,7 @@ def history(limit=20, path=catalog.DB):
         for r in db.execute(
             """SELECT p.*, s.title AS show, datetime(p.played_at, 'localtime') AS at
                FROM plays p JOIN shows s ON s.id = p.show_id
-               ORDER BY p.id DESC LIMIT ?""", (limit,)):
+               WHERE p.user_id = ? ORDER BY p.id DESC LIMIT ?""", (db.user, limit)):
             print(r["at"], r["show"], f"S{r['season']} E{r['episode']}",
                   r["pick"], r["service"] or "")
 

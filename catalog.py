@@ -45,8 +45,16 @@ CREATE TABLE IF NOT EXISTS shows (
     title       TEXT NOT NULL,
     first_year  INTEGER,
     overview    TEXT,
-    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    favorite    INTEGER NOT NULL DEFAULT 1  -- in the page's menu
+    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS users (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused; phones remember it
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS favorites (      -- shows in someone's menu
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    show_id     TEXT NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, show_id)
 );
 CREATE TABLE IF NOT EXISTS settings (
     name        TEXT PRIMARY KEY,
@@ -86,18 +94,67 @@ CREATE TABLE IF NOT EXISTS links (
 """
 
 
+class Catalog(sqlite3.Connection):
+    user = None  # whose menu and history this is; connect() starts with the first user
+
+
+def columns(db, table):
+    return [c["name"] for c in db.execute(f"PRAGMA table_info({table})")]
+
+
 def connect(path=DB):
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, factory=Catalog)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
+    if columns(db, "shows") and not columns(db, "users"):
+        keep_copy(db, f"{path}.before-users")
+        old = True
+    else:
+        old = "favorite" in columns(db, "shows")
     db.executescript(SCHEMA)
-    if "favorite" not in [c["name"] for c in db.execute("PRAGMA table_info(shows)")]:
-        try:
-            db.execute("ALTER TABLE shows ADD COLUMN favorite INTEGER NOT NULL DEFAULT 1")
-        except sqlite3.OperationalError as error:
-            if "duplicate column" not in str(error):  # another thread got there first
-                raise
+    if old or not db.execute("SELECT 1 FROM users").fetchone():
+        add_first_user(db)
+    db.user = db.execute("SELECT min(id) FROM users").fetchone()[0]
     return db
+
+
+def keep_copy(db, path):
+    if not Path(path).exists():
+        with closing(sqlite3.connect(path)) as copy:
+            db.backup(copy)
+
+
+def add_first_user(db):
+    """The first user gets the menu from before there were users."""
+    db.execute("BEGIN IMMEDIATE")  # another process may be doing the same
+    with db:
+        if not db.execute("SELECT 1 FROM users").fetchone():
+            db.execute("INSERT INTO users (name) VALUES ('Me')")
+            if "favorite" not in columns(db, "shows"):  # older still: every show was in it
+                db.execute("INSERT INTO favorites SELECT u.id, s.id FROM users u, shows s")
+        if "favorite" in columns(db, "shows"):
+            db.execute("INSERT OR IGNORE INTO favorites SELECT (SELECT min(id) FROM users), id "
+                       "FROM shows WHERE favorite")
+            db.execute("ALTER TABLE shows DROP COLUMN favorite")
+
+
+def users(db):
+    return [dict(r) for r in db.execute("SELECT id, name FROM users ORDER BY id")]
+
+
+def save_user(db, name, user=None):
+    """Add someone, or rename them. Returns their ID. Raises ValueError."""
+    name = " ".join(name.split())
+    if not 1 <= len(name) <= 20:
+        raise ValueError("Use a name of 1 to 20 letters.")
+    try:
+        with db:
+            if user is None:
+                return db.execute("INSERT INTO users (name) VALUES (?)", (name,)).lastrowid
+            db.execute("UPDATE users SET name = ? WHERE id = ?", (name, user))
+            return user
+    except sqlite3.IntegrityError:
+        raise ValueError(f"There's already someone called {name}.")
 
 
 def setting(db, name, default=None):
@@ -115,10 +172,13 @@ def my_services(db):
 
 
 def set_favorite(db, imdb_id, on):
+    show = db.execute("SELECT id FROM shows WHERE imdb_id = ?", (imdb_id,)).fetchone()
+    if not show:
+        raise LookupError("that show isn't saved")
     with db:
-        if not db.execute("UPDATE shows SET favorite = ? WHERE imdb_id = ?",
-                          (int(on), imdb_id)).rowcount:
-            raise LookupError("that show isn't saved")
+        db.execute("INSERT OR IGNORE INTO favorites VALUES (?, ?)" if on else
+                   "DELETE FROM favorites WHERE user_id = ? AND show_id = ?",
+                   (db.user, show["id"]))
 
 
 def season_number(season, index):
@@ -180,16 +240,17 @@ def save_show(db, show, favorite=True):
     sid = show["id"]
     with db:  # one transaction: a failure leaves the old copy intact
         db.execute(
-            """INSERT INTO shows (id, imdb_id, title, first_year, overview, favorite)
-               VALUES (?, ?, ?, ?, ?, ?)
+            """INSERT INTO shows (id, imdb_id, title, first_year, overview)
+               VALUES (?, ?, ?, ?, ?)
                ON CONFLICT(id) DO UPDATE SET
                    imdb_id = excluded.imdb_id, title = excluded.title,
                    first_year = excluded.first_year, overview = excluded.overview,
-                   favorite = max(favorite, excluded.favorite),
                    updated_at = CURRENT_TIMESTAMP""",
             (sid, show.get("imdbId"), show["title"], show.get("firstAirYear"),
-             show.get("overview"), int(favorite)),
+             show.get("overview")),
         )
+        if favorite:
+            db.execute("INSERT OR IGNORE INTO favorites VALUES (?, ?)", (db.user, sid))
         db.execute("DELETE FROM episodes WHERE show_id = ?", (sid,))
         for index, season in enumerate(show["seasons"], 1):
             snum = season_number(season, index)
@@ -231,7 +292,7 @@ def save_lists(db, imdb_id, title, lists):
     """
     sid = f"read:{imdb_id}"
     with db:
-        db.execute("INSERT INTO shows (id, imdb_id, title, favorite) VALUES (?, ?, ?, 0) "
+        db.execute("INSERT INTO shows (id, imdb_id, title) VALUES (?, ?, ?) "
                    "ON CONFLICT(id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP",
                    (sid, imdb_id, title))
         for service, (url, _, _) in lists.items():

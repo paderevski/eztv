@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS roku_shows (
 CREATE TABLE IF NOT EXISTS roku_plays (
     id          INTEGER PRIMARY KEY,
     content_id  TEXT NOT NULL,
-    at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    user_id     INTEGER
 );
 """
 
@@ -143,11 +144,13 @@ def surprise(db, found, service=None):
     if not options:
         raise LookupError("It isn't on that service.")
     last = {r["content_id"]: r["n"] for r in db.execute(
-        "SELECT content_id, max(id) AS n FROM roku_plays GROUP BY content_id")}
+        "SELECT content_id, max(id) AS n FROM roku_plays WHERE user_id = ? "
+        "GROUP BY content_id", (db.user,))}
     fresh = [o for o in options if o[1] not in last]
     return random.choice(fresh) if fresh else min(options, key=lambda o: last[o[1]])
 
 
 def log(db, content_id):
     with db:
-        db.execute("INSERT INTO roku_plays (content_id) VALUES (?)", (content_id,))
+        db.execute("INSERT INTO roku_plays (content_id, user_id) VALUES (?, ?)",
+                   (content_id, db.user))

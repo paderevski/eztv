@@ -134,7 +134,13 @@ name it. There's no saying which one, so these shows can't go in the menu.
 None of these pages are meant for this, so any of it can stop working. Then saved
 episodes stay, and search carries on without the rest.
 
-There is no password. Keep it on your home network.
+Everyone can have their own menu, places and history: tap the initial by the power
+button. Services, saved episodes and the TV are shared. For the API, `GET /api/users`
+lists people, and an `X-User` header with an ID acts as that person; without one, it's
+the first. The command line uses the first person too.
+
+There are no passwords, so anyone on your network can use the TV and see anyone's
+history. Keep it on your home network.
 
 ## What it knows about your viewing
 
@@ -146,6 +152,9 @@ episode finishes and another follows.
 
 An episode counts as watched at 80%, or after 15 minutes if the app doesn't report
 a length (Prime Video sometimes doesn't). Stop earlier and "next" offers it again.
+
+Only what's started from the app goes in someone's history: whoever pressed Play, and
+any autoplay after it. Things started with the remote are nobody's.
 
 ## Limits
 

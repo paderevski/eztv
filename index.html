@@ -48,6 +48,26 @@
   progress::-moz-progress-bar { background: var(--mark); }
   #power { flex: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; color: var(--bad); }
 
+  .face { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; font-size: 16px; font-weight: 700; background: light-dark(hsl(var(--hue) 60% 84%), hsl(var(--hue) 34% 32%)); color: light-dark(hsl(var(--hue) 60% 24%), hsl(var(--hue) 80% 88%)); }
+  #me { flex: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: none; display: grid; place-items: center; }
+  #me .face { pointer-events: none; }
+  #people { overflow-y: auto; padding: 4px 8px 0; }
+  #people button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 0 12px; border-radius: 18px; text-align: left; font-weight: 600; background: none; }
+  #people button:active, #whoMore button:active { background: var(--press); }
+  #people button:focus-visible { outline-offset: -3px; }
+  #people .on { box-shadow: inset 0 0 0 2px var(--mark); }
+  #people span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #whoTitle { outline: none; }
+  #whoNote:not(:empty) { margin: 4px 20px; }
+  #whoNote.error { color: var(--bad); }
+  #whoMore { display: flex; flex-wrap: wrap; padding: 4px 8px 20px; }
+  #whoMore button { padding: 0 12px; font-weight: 600; background: none; color: var(--mark); }
+  #whoMore .danger { color: var(--bad); }
+  #whoForm { display: flex; gap: 8px; padding: 8px 16px 24px; }
+  #whoForm input, #whoForm button { min-height: 44px; border-radius: 12px; }
+  #whoForm input { flex: 1; min-width: 0; padding: 0 14px; background: var(--bg); }
+  #whoForm button { flex: none; padding: 0 20px; font-weight: 600; background: var(--soft); color: var(--mark); }
+
   /* The remote: a round pad with three keys each side. The pad is four quarter circles turned 45 degrees. */
   #remote { --pad: min(100vw - 168px, 208px); display: flex; justify-content: space-between; align-items: center; padding: 8px 0 20px; }
   .keys { display: grid; gap: 14px; }
@@ -174,8 +194,8 @@
   #setup input { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0 14px; accent-color: var(--go); }
 
   /* Places to go back to */
-  #recent { height: fit-content; max-height: 85dvh; max-width: 460px; margin: auto auto 0; border-radius: 24px 24px 0 0; background: var(--panel); }
-  #recent::backdrop { background: rgb(10 11 30 / .6); }
+  #recent, #who { height: fit-content; max-height: 85dvh; max-width: 460px; margin: auto auto 0; border-radius: 24px 24px 0 0; background: var(--panel); }
+  #recent::backdrop, #who::backdrop { background: rgb(10 11 30 / .6); }
   dialog header { display: flex; align-items: center; padding: 8px 8px 0 20px; }
   dialog header h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 20px; }
   dialog header button { font-weight: 600; background: none; color: var(--mark); }
@@ -208,6 +228,7 @@
       <progress id="bar" max="1" value="0" aria-label="Progress" hidden></progress>
       <div id="times"><span id="where"></span><span id="time"></span></div>
     </div>
+    <button id="me" aria-haspopup="dialog" hidden></button>
     <button id="power" data-key="PowerOff" aria-label="Turn off the TV" title="Turn off the TV"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v8M7 6.5a7.5 7.5 0 1 0 10 0"/></svg></button>
   </div>
   <div id="remote" role="group" aria-label="Remote">
@@ -271,6 +292,13 @@
   <header><h2 id="recentTitle">Go back to</h2><button id="closeRecent">Close</button></header>
   <div id="places"></div>
 </dialog>
+<dialog id="who" aria-labelledby="whoTitle">
+  <header><h2 id="whoTitle" tabindex="-1" autofocus>Who's watching?</h2><button id="closeWho">Close</button></header>
+  <div id="people"></div>
+  <p id="whoNote" class="note" role="status"></p>
+  <div id="whoMore"></div>
+  <form id="whoForm" hidden><input id="whoName" aria-label="Name" placeholder="Name" maxlength="20" autocomplete="off" autocapitalize="words" enterkeyhint="done"><button>Save</button></form>
+</dialog>
 <dialog id="loose" aria-labelledby="looseTitle">
   <header><h2 id="looseTitle"></h2><button id="closeLoose">Close</button></header>
   <p class="note">Plays an episode at random. We can't tell which one it will be.</p>
@@ -279,8 +307,16 @@
 <script>
 const $ = id => document.getElementById(id);
 let timer, saying, on = null, seen = "", shows = [], episodes = [], sel = {}, touched = false;
+// Who's using this phone. Each person has their own menu, history and searches, here and on the server.
+let people = [], me = +localStorage.getItem("me") || null;
+const note = {get: k => localStorage.getItem(`${k}@${me}`), set: (k, v) => localStorage.setItem(`${k}@${me}`, v)};
 // A show being tried out: in the menu for now, but not one of yours.
-let trying = localStorage.getItem("trying") === localStorage.getItem("show") ? localStorage.getItem("trying") : null;
+let trying = null;
+async function ask(path, options = {}) {
+  const r = await fetch(path, {...options, headers: {...options.headers, ...(me && {"X-User": me})}});
+  if (r.status === 410) { localStorage.removeItem("me"); location.reload(); }  // removed, from another phone
+  return r;
+}
 
 const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
   return (h ? h + ":" + p(m) : m) + ":" + p(s % 60); };
@@ -315,7 +351,7 @@ function drawOn() {
 }
 
 async function look() {
-  if (document.hidden) return;
+  if (document.hidden || !me) return;
   try { on = await (await fetch("/api/now")).json(); on.at = Date.now(); } catch { return; }
   draw();
   const key = [on.state, on.show, on.season, on.episode].join();
@@ -331,7 +367,7 @@ function busy(on) { document.querySelectorAll("#jump .row button").forEach(b => 
 
 async function post(path, body) {
   try {
-    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const r = await ask(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     return await r.json();
   } catch { return {ok: false, message: "Can't reach the server."}; }
 }
@@ -359,11 +395,11 @@ async function poll() {
 }
 
 async function load(want) {
-  try { shows = await (await fetch("/api/shows" + (trying ? "?also=" + encodeURIComponent(trying) : ""))).json(); }
+  try { shows = await (await ask("/api/shows" + (trying ? "?also=" + encodeURIComponent(trying) : ""))).json(); }
   catch { return say("Can't reach the server.", true); }
   const list = $("show"), ids = shows.map(s => s.id + s.favorite).join();
   if (want || list.dataset.ids !== ids) {  // leave an open menu alone unless shows changed
-    want ||= list.value || localStorage.getItem("show");
+    want ||= list.value || note.get("show");
     const option = s => new Option(s.title, s.id), extra = shows.filter(s => !s.favorite).map(option);
     list.replaceChildren(...shows.filter(s => s.favorite).map(option));
     if (extra.length) list.append(el("optgroup", {label: "Not in your shows"}, ...extra));
@@ -385,7 +421,7 @@ function pick() {
 
 async function loadEpisodes(s) {
   let list;
-  try { list = await (await fetch("/api/episodes?show=" + encodeURIComponent(s.id))).json(); }
+  try { list = await (await ask("/api/episodes?show=" + encodeURIComponent(s.id))).json(); }
   catch { return say("Can't reach the server.", true); }
   if ($("show").value !== s.id || !Array.isArray(list)) return;  // moved on meanwhile
   episodes = list;
@@ -486,7 +522,7 @@ function placeName(p) {
 async function openRecent() {
   const s = current();
   let list;
-  try { list = await (await fetch("/api/recent?show=" + encodeURIComponent(s.id))).json(); }
+  try { list = await (await ask("/api/recent?show=" + encodeURIComponent(s.id))).json(); }
   catch { return say("Can't reach the server.", true); }
   if (!Array.isArray(list)) return say(list.message, true);
   $("places").replaceChildren(...list.map(p => el("button", {className: same(p.next, s) ? "on" : "", onclick: () => setPlace(p.next)},
@@ -511,11 +547,11 @@ function fold(name, count, ...kids) {
     el("summary", {}, name, el("span", {className: "note", textContent: count})), ...kids);
 }
 function tell(text, error) { $("findNote").textContent = text; $("findNote").className = error ? "error" : ""; }
-// Recent searches, kept on this phone: under the box until there are results, narrowed by typing.
-const searched = () => { try { return JSON.parse(localStorage.getItem("searched")) || []; } catch { return []; } };
+// Recent searches, kept on this phone for each person: under the box until there are results, narrowed by typing.
+const searched = () => { try { return JSON.parse(note.get("searched")) || []; } catch { return []; } };
 function remember(text, on = true) {
   const rest = searched().filter(t => t.toLowerCase() !== text.toLowerCase());
-  localStorage.setItem("searched", JSON.stringify((on ? [text, ...rest] : rest).slice(0, 20)));
+  note.set("searched", JSON.stringify((on ? [text, ...rest] : rest).slice(0, 20)));
 }
 const icon = path => { const s = document.createElement("span"); s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`; return s.firstChild; };
 function showSearched() {
@@ -536,7 +572,7 @@ function openFind() {
 }
 async function showSetup() {
   let s;
-  try { s = await (await fetch("/api/setup")).json(); }
+  try { s = await (await ask("/api/setup")).json(); }
   catch { return tell("Can't reach the server.", true); }
   const top = $("setup").scrollTop, q = s.quota;
   $("setup").replaceChildren(
@@ -563,7 +599,7 @@ async function remove(w) {
   if (r.ok && $("show").value === w.id) tryOut(w.id);  // so it can be put straight back
   showSetup(); load();
 }
-function tryOut(id) { trying = id; localStorage.setItem("trying", id); }
+function tryOut(id) { trying = id; note.set("trying", id); }
 
 $("finder").onsubmit = async ev => {
   ev.preventDefault();
@@ -604,7 +640,7 @@ async function openShow(w) {
   if (!r.ok) return tell(r.message, true);
   if (r.services) return openLoose(w, r.services);
   if (!w.favorite) tryOut(w.id);
-  localStorage.setItem("show", w.id);
+  note.set("show", w.id);
   touched = false; say("");
   $("findShow").close();
   load(w.id);
@@ -628,6 +664,54 @@ function openLoose(w, services) {
 }
 $("closeLoose").onclick = () => $("loose").close();
 $("loose").onclick = ev => { if (ev.target === $("loose")) $("loose").close(); };  // tapped outside
+// Who's watching?
+function face(p) { const f = el("span", {className: "face", textContent: [...p.name][0].toUpperCase()}); f.style.setProperty("--hue", (p.id * 137 + 100) % 360); return f; }
+async function start() {
+  try { people = await (await fetch("/api/users")).json(); }
+  catch { say("Can't reach the server.", true); return setTimeout(start, 5000); }
+  if (!people.some(p => p.id === me)) me = people.length === 1 ? people[0].id : null;
+  if (!me) { $("me").hidden = true; return openWho(); }
+  localStorage.setItem("me", me);
+  for (const k of ["show", "trying", "searched"]) {  // from before there were users
+    const v = localStorage.getItem(k);
+    if (v !== null) { if (note.get(k) === null) note.set(k, v); localStorage.removeItem(k); }
+  }
+  trying = note.get("trying") === note.get("show") ? note.get("trying") : null;
+  const p = people.find(p => p.id === me);
+  $("me").replaceChildren(face(p)); $("me").ariaLabel = `${p.name}. Change who's watching`; $("me").title = p.name; $("me").hidden = false;
+  poll();
+}
+function be(id) { localStorage.setItem("me", id); location.reload(); }  // everything on the page is theirs
+function openWho() {
+  const p = people.find(p => p.id === me);
+  $("closeWho").hidden = !p; whoSay(""); $("whoForm").hidden = true; $("whoMore").hidden = false;
+  $("people").replaceChildren(...people.map(q => el("button", {className: q.id === me ? "on" : "", ariaCurrent: q.id === me ? "true" : null, onclick: () => q.id === me ? $("who").close() : be(q.id)}, face(q), el("span", {textContent: q.name}))));
+  const remove = el("button", {className: "danger", textContent: "Remove", onclick: async () => {
+    if (!remove.sure) { remove.sure = true; remove.textContent = `Yes, remove ${p.name}`; return whoSay(`This deletes ${p.name}'s menu, places and history for good.`, true); }
+    const r = await post("/api/user", {id: me, remove: true});
+    if (!r.ok) return whoSay(r.message, true);
+    for (const k of ["show", "trying", "searched"]) localStorage.removeItem(`${k}@${me}`);
+    localStorage.removeItem("me"); location.reload();
+  }});
+  $("whoMore").replaceChildren(el("button", {textContent: "Add someone", onclick: () => nameForm()}),
+    ...(p ? [el("button", {textContent: "Rename " + p.name, onclick: () => nameForm(p)})] : []), ...(p && people.length > 1 ? [remove] : []));
+  if (!$("who").open) $("who").showModal();
+}
+function whoSay(text, error) { $("whoNote").textContent = text; $("whoNote").className = "note" + (error ? " error" : ""); }
+function nameForm(p) {
+  whoSay(p ? "" : "They get their own shows, places and history."); $("whoMore").hidden = true; $("whoForm").hidden = false;
+  $("whoName").value = p ? p.name : ""; $("whoName").focus();
+  $("whoForm").onsubmit = async ev => {
+    ev.preventDefault();
+    const r = await post("/api/user", {name: $("whoName").value, ...(p && {id: p.id})});
+    if (!r.ok) return whoSay(r.message, true);
+    be(r.id);
+  };
+}
+$("me").onclick = async () => { try { people = await (await fetch("/api/users")).json(); } catch { return say("Can't reach the server.", true); } openWho(); };
+$("closeWho").onclick = () => $("who").close();
+$("who").onclick = ev => { if (ev.target === $("who") && me) $("who").close(); };  // tapped outside
+$("who").onclose = () => { if (!me) openWho(); };  // someone has to be chosen
 $("find").onclick = openFind;
 $("closeFind").onclick = () => $("findShow").close();
 $("findShow").onclose = () => asked++;
@@ -650,7 +734,7 @@ $("season").onchange = () => {
   const h = $("list").querySelector(`h2[data-season="${n}"]`);
   $("list").scrollTop = h.nextElementSibling.offsetTop - h.offsetHeight;  // the heading itself is sticky
 };
-$("show").onchange = () => { localStorage.setItem("show", $("show").value); touched = false; pick(); };
+$("show").onchange = () => { note.set("show", $("show").value); touched = false; pick(); };
 $("playIt").onclick = () => play({show: $("show").value, ...sel});
 $("surprise").onclick = () => play({show: $("show").value, pick: "random"});
 document.querySelector("main").onclick = async ev => {
@@ -664,7 +748,7 @@ document.addEventListener("visibilitychange", look);
 addEventListener("resize", fit);
 setInterval(look, 5000);
 setInterval(draw, 1000);
-poll();
+start();
 </script>
 </body>
 </html>
