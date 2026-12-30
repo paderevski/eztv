@@ -151,6 +151,15 @@
   #found button:disabled :is(b, .on) { color: var(--dim); }
   #found .about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; }
   #found .else { display: block; margin-top: 4px; font-style: italic; }
+  #lately { padding: 0 8px 8px; }
+  #lately div { display: flex; align-items: center; }
+  #lately button { min-height: 44px; border-radius: 14px; background: none; }
+  #lately button:active { background: var(--press); }
+  #lately button:focus-visible { outline-offset: -3px; }
+  #lately .again { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; padding: 0 12px; text-align: left; }
+  #lately .again span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #lately svg { flex: none; width: 20px; height: 20px; margin: 0; color: var(--dim); }
+  #lately .forget { flex: none; width: 48px; padding: 0; display: grid; place-items: center; }
   #setup summary { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 12px; border-radius: 14px; font-size: 18px; font-weight: 600; cursor: pointer; list-style: none; }
   #setup summary::-webkit-details-marker { display: none; }
   #setup summary::after { content: ""; width: 8px; height: 8px; margin: -4px 6px 0 auto; border: solid var(--dim); border-width: 0 2px 2px 0; rotate: 45deg; }
@@ -254,6 +263,7 @@
     <button class="go" aria-label="Search" title="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L20 20"/></svg></button>
   </form>
   <div id="findNote" role="status"></div>
+  <div id="lately" role="group" aria-label="Recent searches"></div>
   <div id="found" hidden></div>
   <div id="setup"></div>
 </dialog>
@@ -501,8 +511,25 @@ function fold(name, count, ...kids) {
     el("summary", {}, name, el("span", {className: "note", textContent: count})), ...kids);
 }
 function tell(text, error) { $("findNote").textContent = text; $("findNote").className = error ? "error" : ""; }
+// Recent searches, kept on this phone: under the box until there are results, narrowed by typing.
+const searched = () => { try { return JSON.parse(localStorage.getItem("searched")) || []; } catch { return []; } };
+function remember(text, on = true) {
+  const rest = searched().filter(t => t.toLowerCase() !== text.toLowerCase());
+  localStorage.setItem("searched", JSON.stringify((on ? [text, ...rest] : rest).slice(0, 20)));
+}
+const icon = path => { const s = document.createElement("span"); s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`; return s.firstChild; };
+function showSearched() {
+  const typed = $("query").value.trim().toLowerCase();
+  const list = searched().filter(t => t.toLowerCase().includes(typed)).slice(0, 5);
+  $("lately").hidden = !$("found").hidden || !list.length;
+  $("lately").replaceChildren(...list.map(t => el("div", {},
+    el("button", {className: "again", ariaLabel: "Search again for " + t, onclick: () => { $("query").value = t; $("finder").requestSubmit(); }},
+      icon("M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4.5l3 2"), el("span", {textContent: t})),
+    el("button", {className: "forget", ariaLabel: "Forget " + t, title: "Forget", onclick: () => { remember(t, false); showSearched(); $("query").focus(); }}, icon("M7 7l10 10M17 7L7 17")))));
+}
 function openFind() {
   $("query").value = ""; $("found").hidden = true; $("setup").hidden = false; tell("");
+  showSearched();
   $("findShow").showModal();
   $("query").focus();
   showSetup();
@@ -548,7 +575,8 @@ $("finder").onsubmit = async ev => {
   if (mine !== asked || $("query").value.trim() !== text) return;  // moved on meanwhile
   if (!r.ok) return tell(r.message, true);
   tell(r.results.length ? "" : "No shows match that title.");
-  $("setup").hidden = true; $("found").hidden = false;
+  if (r.results.length) remember(text);  // not the typos
+  $("setup").hidden = $("lately").hidden = true; $("found").hidden = false;
   $("found").replaceChildren(...r.results.map(w => el("button", {disabled: !w.service, onclick: () => openShow(w)},
     w.poster ? el("img", {className: "poster", src: w.poster, alt: "", loading: "lazy", referrerPolicy: "no-referrer"}) : el("span", {className: "poster"}),
     el("span", {}, el("b", {textContent: w.title + (w.year ? ` (${w.year})` : "")}),
@@ -558,8 +586,8 @@ $("finder").onsubmit = async ev => {
   $("found").scrollTop = 0;
 };
 $("query").oninput = () => {  // cleared: back to your shows and services
-  if ($("query").value) return;
-  asked++; tell(""); $("found").hidden = true; $("setup").hidden = false; showSetup();
+  if ($("query").value) return showSearched();
+  asked++; tell(""); $("found").hidden = true; $("setup").hidden = false; showSearched(); showSetup();
 };
 function elsewhere({on, airs}) {
   if (!on.length) return airs;
