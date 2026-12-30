@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.error
 import xml.etree.ElementTree as ET
+from bisect import bisect_left, bisect_right
 from contextlib import closing
 
 import catalog
@@ -40,7 +41,8 @@ CREATE TABLE IF NOT EXISTS plays (
     show_id     TEXT NOT NULL,
     season      INTEGER NOT NULL,
     episode     INTEGER NOT NULL,
-    pick        TEXT NOT NULL,              -- next, chosen, random, match, mark, seen
+    pick        TEXT NOT NULL,              -- next, chosen, random, match, seen;
+                                            -- mark: seen up to here; place: this is next
     service     TEXT,
     content_id  TEXT,                       -- identifies what really played
     played_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -142,11 +144,11 @@ def choose(db, show, pick, text=""):
     if pick == "next":  # one-off random and match plays don't move your place
         last = db.execute(
             "SELECT * FROM plays WHERE show_id = ? "
-            "AND pick IN ('next', 'chosen', 'mark') ORDER BY id DESC LIMIT 1", (sid,)
+            "AND pick IN ('next', 'chosen', 'mark', 'place') ORDER BY id DESC LIMIT 1", (sid,)
         ).fetchone()
         if last:
             place = (last["season"], last["episode"])
-            again = abandoned(db, last)
+            again = last["pick"] == "place" or abandoned(db, last)
             showing = on_now(db, sid)  # "next" during an episode means skip it
             for e, link in options:
                 here = (e["season"], e["episode"])
@@ -195,7 +197,7 @@ def episode_list(db, show):
     seen = {tuple(r) for r in db.execute(
         """SELECT season, episode FROM sessions WHERE show_id = ? AND finished = 1
            UNION
-           SELECT season, episode FROM plays WHERE show_id = ? AND pick != 'mark'
+           SELECT season, episode FROM plays WHERE show_id = ? AND pick NOT IN ('mark', 'place')
            AND id NOT IN (SELECT play_id FROM sessions WHERE play_id IS NOT NULL)""",
         (sid, sid))}
     marks = [tuple(r) for r in db.execute(
@@ -208,6 +210,76 @@ def episode_list(db, show):
                      or (e["season"], e["episode"]) <= upto}
             for e in db.execute(
                 "SELECT * FROM episodes WHERE show_id = ? ORDER BY season, episode", (sid,))]
+
+
+def recent(db, show, limit=5):
+    """The last few places you were in a show, newest first, to go back to.
+
+    Episodes watched in a row are one place, so a long run can't push out the
+    one before it. "next" is what would play on returning there.
+    """
+    sid, now = show["id"], time.time()
+    options = [e for e, _ in playable(db, sid, catalog.search(db, sid, ""))]
+    if not options:
+        return []
+    order = [(e["season"], e["episode"]) for e in options]
+    events = []
+    for s in db.execute("SELECT * FROM sessions WHERE show_id = ?", (sid,)):
+        on = now - s["last_seen"] <= 120
+        if s["finished"] or on or s["watched"] >= 60:  # else just a glance
+            events.append({
+                "at": s["last_seen"], "began": s["started_at"], "on": on,
+                "here": (s["season"], s["episode"]), "pick": s["pick"],
+                "sure": s["source"] != "autoplay",
+                "stopped": None if s["finished"] or on else s["position"] // 1000})
+    for p in db.execute(
+        """SELECT *, CAST(strftime('%s', played_at) AS INTEGER) AS at FROM plays
+           WHERE show_id = ? AND id NOT IN
+           (SELECT play_id FROM sessions WHERE play_id IS NOT NULL)""", (sid,)):
+        events.append({"at": p["at"], "began": p["at"], "on": False, "sure": True,
+                       "here": (p["season"], p["episode"]), "pick": p["pick"],
+                       "stopped": None})
+    events.sort(key=lambda e: e["began"])
+
+    def after(e):
+        again = e["pick"] == "place" or e["stopped"] is not None
+        n = (bisect_left if again else bisect_right)(order, e["here"])
+        return options[n if n < len(options) else 0]
+
+    runs = []
+    for e in events:
+        by_hand = e["pick"] in ("mark", "place")
+        last = runs[-1] if runs else None
+        if last and last["by_hand"] and not by_hand:
+            n = after(last["end"])
+            if (n["season"], n["episode"]) == e["here"]:
+                runs.pop()  # carried on from there, so this run replaces it
+                last = None
+        if (last and not by_hand and not last["by_hand"] and 0 <=
+                bisect_left(order, e["here"]) - bisect_left(order, last["end"]["here"]) <= 1):
+            last["end"] = e
+        else:
+            runs.append({"first": e, "end": e, "by_hand": by_hand})
+
+    places = {}  # one per next episode: the newest, but watching beats set by hand
+    for run in reversed(runs):
+        first, end, n = run["first"], run["end"], after(run["end"])
+        key = n["season"], n["episode"]
+        if key in places and not (places[key]["by_hand"] and not run["by_hand"]):
+            continue
+        places.pop(key, None)  # so the newer entry takes its turn by date
+        places[key] = {
+            "from": first["here"], "to": end["here"], "at": end["at"], "on": end["on"],
+            "pick": first["pick"], "by_hand": run["by_hand"], "sure": end["sure"],
+            "stopped": end["stopped"],
+            "next": {"season": n["season"], "episode": n["episode"], "title": n["title"]}}
+    return list(places.values())[:limit]
+
+
+def set_place(db, show, season, episode):
+    """Make this the next episode, without playing it."""
+    choose_exact(db, show, season, episode)  # it exists and can be played
+    log(db, show["id"], season, episode, "place")
 
 
 def wake():

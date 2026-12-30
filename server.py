@@ -4,11 +4,13 @@
 
     GET  /api/shows
     GET  /api/episodes?show=tt0386676
+    GET  /api/recent?show=tt0386676                           places to go back to
     GET  /api/status                                          the last launch
     GET  /api/now                                             what's on the TV
     POST /api/play   {"show": "office", "text": "christmas"}   text is optional
                      {"show": "office", "pick": "random"}      pick: next or random
                      {"show": "office", "season": 2, "episode": 10}
+    POST /api/place  {"show": "office", "season": 2, "episode": 10}   play it next
     POST /api/key    {"key": "Select"}
 
 Anyone on the home network can use it. Don't expose it to the internet.
@@ -63,6 +65,11 @@ def list_episodes(name):
         return player.episode_list(db, player.find_show(db, name))
 
 
+def list_recent(name):
+    with closing(player.connect()) as db:
+        return player.recent(db, player.find_show(db, name))
+
+
 def run(choice, label):
     try:
         ok, message = player.start_choice(choice)
@@ -103,6 +110,19 @@ def request_play(body):
     return 202, {"ok": True, "message": f"Starting {label}"}
 
 
+def request_place(body):
+    show, *exact = (body.get(k) for k in ("show", "season", "episode"))
+    if (not isinstance(show, str) or not show.strip()
+            or not all(type(n) is int for n in exact)):
+        return 400, {"ok": False, "message": "Send a show, season and episode."}
+    try:
+        with closing(player.connect()) as db:
+            player.set_place(db, player.find_show(db, show), *exact)
+    except LookupError as error:
+        return 404, {"ok": False, "message": str(error)}
+    return 200, {"ok": True, "message": f"S{exact[0]} E{exact[1]} is next"}
+
+
 def request_key(body):
     name = body.get("key")
     if not isinstance(name, str) or name not in KEYS:
@@ -126,9 +146,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
-        if url.path == "/api/episodes":
+        lists = {"/api/episodes": list_episodes, "/api/recent": list_recent}
+        if url.path in lists:
             try:
-                self.reply(200, list_episodes(parse_qs(url.query).get("show", [""])[0]))
+                self.reply(200, lists[url.path](parse_qs(url.query).get("show", [""])[0]))
             except LookupError as error:
                 self.reply(404, {"ok": False, "message": str(error)})
         elif self.path == "/":
@@ -143,7 +164,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"ok": False, "message": "Not found."})
 
     def do_POST(self):
-        action = {"/api/play": request_play, "/api/key": request_key}.get(self.path)
+        action = {"/api/play": request_play, "/api/place": request_place,
+                  "/api/key": request_key}.get(self.path)
         if not action:
             return self.reply(404, {"ok": False, "message": "Not found."})
         # Requiring JSON stops other websites from posting here via your browser.

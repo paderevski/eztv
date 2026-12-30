@@ -67,6 +67,10 @@ comes back at once and the TV starts in the background; check `/api/status`.
 
 `GET /api/now` says what's on the TV.
 
+`GET /api/recent?show=office` lists the last few places you were in a show, and
+`POST /api/place` with a show, season and episode makes that episode the next one
+without playing it. On the page these are "Recent" and "Set as my place".
+
 There is no password. Keep it on your home network.
 
 ## What it knows about your viewing
