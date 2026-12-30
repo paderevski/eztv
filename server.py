@@ -83,8 +83,7 @@ def list_recent(name):
 def setup():
     with closing(player.connect()) as db:
         mine = catalog.my_services(db)
-        names = sorted(start.ROKU_APP, key=lambda s: catalog.PREFERRED.index(s)
-                       if s in catalog.PREFERRED else len(catalog.PREFERRED))
+        names = sorted([*start.ROKU_APP, *catalog.ADDONS], key=catalog.service_rank)
         return {
             "shows": [dict(r) for r in db.execute(
                 "SELECT imdb_id AS id, title, first_year AS year FROM shows "
@@ -198,8 +197,10 @@ def request_favorite(body):
 
 def request_service(body):
     name, on = body.get("service"), body.get("on")
-    if not isinstance(name, str) or name not in start.ROKU_APP or type(on) is not bool:
-        return 400, {"ok": False, "message": "Unknown service."}
+    if not isinstance(name, str) or type(on) is not bool:
+        return 400, {"ok": False, "message": "Send a service, and on as true or false."}
+    if name not in start.ROKU_APP and name not in catalog.ADDONS:
+        return 404, {"ok": False, "message": "Unknown service."}
     with changing, closing(player.connect()) as db:
         mine = [s for s in catalog.my_services(db) if s != name]
         catalog.save_setting(db, "services", mine + [name] if on else mine)

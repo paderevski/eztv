@@ -17,7 +17,7 @@ Needs Python 3.10 or newer. There is nothing to install.
 3. Copy `config.example.json` to `config.json`, then fill in both values.
 4. Run `python3 server.py`, open the page, and press the magnifying glass to
    search for shows and add them. The same screen lists your streaming services:
-   tick the ones you have. Each search and each new show costs one API request.
+   tick the ones you have, including any you get through Prime Video. Each search and each new show costs one API request.
 
    Or add shows from the command line by IMDb ID:
 

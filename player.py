@@ -187,17 +187,15 @@ def choose_exact(db, show, season, episode):
 def episode_list(db, show):
     """Every episode, with the service that would play it and whether it's been seen."""
     sid = show["id"]
-    rank = {name: n for n, name in enumerate(catalog.PREFERRED)}
     mine = catalog.my_services(db)
     service = {}
     for l in db.execute(
-        "SELECT * FROM links WHERE show_id = ? AND type IN ('subscription', 'free') "
+        "SELECT * FROM links WHERE show_id = ? "
         "ORDER BY season, episode, position", (sid,)):
-        key = l["season"], l["episode"]
-        if l["service"] in start.ROKU_APP and l["service"] in mine and (
-                key not in service
-                or rank.get(l["service"], 99) < rank.get(service[key], 99)):
-            service[key] = l["service"]
+        key, offer = (l["season"], l["episode"]), catalog.offer(l)
+        if offer in mine and (key not in service or catalog.service_rank(offer)
+                              < catalog.service_rank(service[key])):
+            service[key] = offer
     seen = {tuple(r) for r in db.execute(
         """SELECT season, episode FROM sessions WHERE show_id = ? AND finished = 1
            UNION

@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 
 import catalog
+import repair
 import start
 
 API = "https://api.movieofthenight.com/v4"
@@ -65,20 +66,20 @@ def trim(item):
         "year": item.get("firstAirYear") or item.get("releaseYear"),
         "overview": item.get("overview") or "",
         "poster": item.get("imageSet", {}).get("verticalPoster", {}).get("w240"),
-        "services": sorted({o["service"]["id"] for o in options
-                            if o["type"] in ("subscription", "free")}),
+        "offers": sorted({catalog.offer({
+            "service": o["service"]["id"], "type": o["type"],
+            "addon": (o.get("addon") or {}).get("id")}) for o in options} - {None}),
     }
 
 
 def search(db, text, kind="series"):
-    """Shows matching a title, the ones you can play first."""
+    """Shows matching a title: that exact title first, then ones you can play."""
     query = " ".join(text.lower().split())
     db.executescript(SCHEMA)
     row = db.execute("SELECT results FROM searches WHERE query = ? AND kind = ? "
                      "AND at > datetime('now', ?)", (query, kind, KEEP_SEARCH)).fetchone()
-    if row:
-        results = json.loads(row["results"])
-    else:
+    results = json.loads(row["results"]) if row else None
+    if results is None or any("offers" not in r for r in results):  # or saved before add-ons
         found = ask(db, "/shows/search/title", title=query, show_type=kind,
                     series_granularity="show")
         results = [trim(item) for item in found if item.get("imdbId")]
@@ -89,11 +90,11 @@ def search(db, text, kind="series"):
     mine = catalog.my_services(db)  # now, so a change of services needs no new search
     favorites = {r["imdb_id"] for r in db.execute("SELECT imdb_id FROM shows WHERE favorite")}
     for r in results:
-        has = [s for s in r.pop("services") if s in mine and s in start.ROKU_APP]
-        r["service"] = min(has, default=None, key=lambda s: catalog.PREFERRED.index(s)
-                           if s in catalog.PREFERRED else len(catalog.PREFERRED))
+        r["service"] = min((s for s in r.pop("offers") if s in mine), default=None,
+                           key=catalog.service_rank)
         r["favorite"] = r["id"] in favorites
-    return sorted(results, key=lambda r: r["service"] is None)
+    return sorted(results, key=lambda r: (repair.plain(r["title"]) != repair.plain(query),
+                                          r["service"] is None))
 
 
 def load(db, imdb_id):

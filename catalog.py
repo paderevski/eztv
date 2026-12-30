@@ -12,6 +12,7 @@ import json
 import re
 import sqlite3
 import sys
+import uuid
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -25,8 +26,11 @@ DB = Path(__file__).with_name("tv.db")
 # show doesn't hop between them. Anything not listed comes after these.
 PREFERRED = ["paramount", "peacock", "netflix", "hulu", "disney", "hbo", "prime", "apple",
              "tubi", "roku", "plutotv", "xumoplay", "pbs"]
+# Channels you can subscribe to inside Prime Video, played in its app.
+ADDONS = ["prime:hbomaxus", "prime:cbsaacf", "prime:peacockus", "prime:discoveryplus",
+          "prime:amcplus", "prime:epix", "prime:cinemax", "prime:foxonebroadcastus"]
 # What you have, until you change it on the page (Find > Your services).
-MY_SERVICES = [s for s in PREFERRED if s != "hbo"]
+MY_SERVICES = [s for s in PREFERRED if s != "hbo"] + ["prime:hbomaxus"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS shows (
@@ -118,6 +122,31 @@ def content_id(url):
     return gti[0] if gti else parts.path.rstrip("/").split("/")[-1]
 
 
+def prime_id(short):
+    """Prime's app only plays the long form of an ID; links to add-ons have the short.
+
+    They're the same number: the short one is 2^128 plus the UUID, in base 36.
+    """
+    if not re.fullmatch(r"0[0-9A-Z]{25}", short):
+        return short
+    try:
+        return f"amzn1.dv.gti.{uuid.UUID(int=int(short, 36) - 2**128)}"
+    except ValueError:  # out of range, so not one of these
+        return short
+
+
+def service_rank(service):
+    name = service.split(":")[0]
+    return (PREFERRED.index(name) if name in PREFERRED else len(PREFERRED), ":" in service)
+
+
+def offer(link):
+    """The service that includes a link, as in my_services; None if it's a purchase."""
+    if link["service"] not in ROKU_APP or link["type"] not in ("subscription", "free", "addon"):
+        return None
+    return link["service"] + (f":{link['addon']}" if link["type"] == "addon" else "")
+
+
 def link_rank(option):
     """Sort a regular episode ahead of its extended cut on Peacock.
 
@@ -198,10 +227,11 @@ def episode_links(db, show_id, season, episode, playable_only=False):
     ).fetchall()
     if playable_only:  # included with one of your services, so never a purchase
         mine = my_services(db)
-        rows = [r for r in rows
-                if r["type"] in ("subscription", "free") and r["service"] in ROKU_APP and r["service"] in mine]
-        rows.sort(key=lambda r: PREFERRED.index(r["service"])
-                  if r["service"] in PREFERRED else len(PREFERRED))
+        rows = [dict(r) for r in rows if offer(r) in mine]
+        rows.sort(key=lambda r: service_rank(offer(r)))
+        for r in rows:
+            if r["service"] == "prime":
+                r["content_id"] = prime_id(r["content_id"])
     return rows
 
 

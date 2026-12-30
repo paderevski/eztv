@@ -335,7 +335,9 @@ function card() {
 }
 
 const SERVICES = {netflix: "Netflix", hulu: "Hulu", peacock: "Peacock", paramount: "Paramount+", prime: "Prime Video", disney: "Disney+", hbo: "HBO Max", apple: "Apple TV",
-  roku: "The Roku Channel", tubi: "Tubi", plutotv: "Pluto TV", pbs: "PBS", xumoplay: "Xumo Play", plex: "Plex", hoopla: "Hoopla", discovery: "Discovery+", britbox: "BritBox", curiosity: "CuriosityStream"};
+  roku: "The Roku Channel", tubi: "Tubi", plutotv: "Pluto TV", pbs: "PBS", xumoplay: "Xumo Play", plex: "Plex", hoopla: "Hoopla", discovery: "Discovery+", britbox: "BritBox", curiosity: "CuriosityStream",
+  "prime:hbomaxus": "HBO Max on Prime Video", "prime:cbsaacf": "Paramount+ on Prime Video", "prime:peacockus": "Peacock on Prime Video", "prime:discoveryplus": "Discovery+ on Prime Video",
+  "prime:amcplus": "AMC+ on Prime Video", "prime:epix": "MGM+ on Prime Video", "prime:cinemax": "Cinemax on Prime Video", "prime:foxonebroadcastus": "Fox One on Prime Video"};
 function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
 const seasonName = n => n ? "Season " + n : "Specials";
 
@@ -442,7 +444,7 @@ async function showSetup() {
     ...(s.shows.length ? s.shows.map(w => el("div", {className: "item"}, el("span", {textContent: w.title}),
       el("button", {textContent: "Remove", ariaLabel: "Remove " + w.title, onclick: () => remove(w)}))) : [el("p", {className: "note", textContent: "None yet. Search for one above."})]),
     el("h2", {textContent: "Your services"}),
-    el("p", {className: "note", textContent: "Only these are used to play things."}),
+    el("p", {className: "note", textContent: "Only these are used to play things. If you pay for one through Prime Video, tick that one and not the app."}),
     ...s.services.map(v => {
       const box = el("input", {type: "checkbox", checked: v.on, onchange: async () => {
         const r = await post("/api/service", {service: v.id, on: box.checked});
