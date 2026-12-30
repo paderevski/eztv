@@ -59,6 +59,32 @@ def ask(db, path, **query):
     return data
 
 
+def carriers(options):
+    """Names of everything a show streams on, whether or not we can play it.
+
+    A channel only sold inside other apps says so: HBO Max through Hulu.
+    """
+    ours = {name.casefold(): name for name in catalog.NAMES.values()}
+
+    def name(source):
+        text = catalog.NAMES.get(source["id"]) or source.get("name") or source["id"]
+        text = text.removesuffix(" Premium Plus")  # Peacock's name inside Prime
+        return ours.get(text.casefold(), text)
+
+    direct = {name(o["service"]): None for kind in ("subscription", "free")
+              for o in options if o["type"] == kind}
+    inside = {}
+    for o in options:
+        if o["type"] == "addon" and o.get("addon") and name(o["addon"]) not in direct:
+            inside.setdefault(name(o["addon"]), {})[name(o["service"])] = None
+    together = {}  # channels sold in the same apps
+    for channel, apps in inside.items():
+        together.setdefault(tuple(sorted(apps)), []).append(channel)
+    names = [*direct, *(f"{' and '.join(channels)} through {' or '.join(apps)}"
+                        for apps, channels in together.items())]
+    return names or (["buy"] if options else [])
+
+
 def trim(item):
     options = item.get("streamingOptions", {}).get("us", [])
     return {
@@ -69,6 +95,7 @@ def trim(item):
         "offers": sorted({catalog.offer({
             "service": o["service"]["id"], "type": o["type"],
             "addon": (o.get("addon") or {}).get("id")}) for o in options} - {None}),
+        "on": carriers(options),
     }
 
 
@@ -79,7 +106,7 @@ def search(db, text, kind="series"):
     row = db.execute("SELECT results FROM searches WHERE query = ? AND kind = ? "
                      "AND at > datetime('now', ?)", (query, kind, KEEP_SEARCH)).fetchone()
     results = json.loads(row["results"]) if row else None
-    if results is None or any("offers" not in r for r in results):  # or saved before add-ons
+    if results is None or any("on" not in r for r in results):  # or saved by an older version
         found = ask(db, "/shows/search/title", title=query, show_type=kind,
                     series_granularity="show")
         results = [trim(item) for item in found if item.get("imdbId")]

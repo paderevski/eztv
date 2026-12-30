@@ -146,8 +146,11 @@
   #found b, #found .on, #found .about { display: block; }
   #found b { font-weight: 600; overflow-wrap: anywhere; }
   #found .on { font-size: 14px; color: var(--mark); }
-  #found button:disabled .on { color: var(--dim); }
+  #found button:disabled { opacity: 1; }
+  #found button:disabled .poster { opacity: .4; }
+  #found button:disabled :is(b, .on) { color: var(--dim); }
   #found .about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; }
+  #found .else { display: block; margin-top: 4px; font-style: italic; }
   #setup summary { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 12px; border-radius: 14px; font-size: 18px; font-weight: 600; cursor: pointer; list-style: none; }
   #setup summary::-webkit-details-marker { display: none; }
   #setup summary::after { content: ""; width: 8px; height: 8px; margin: -4px 6px 0 auto; border: solid var(--dim); border-width: 0 2px 2px 0; rotate: 45deg; }
@@ -533,13 +536,19 @@ $("finder").onsubmit = async ev => {
     w.poster ? el("img", {className: "poster", src: w.poster, alt: "", loading: "lazy", referrerPolicy: "no-referrer"}) : el("span", {className: "poster"}),
     el("span", {}, el("b", {textContent: w.title + (w.year ? ` (${w.year})` : "")}),
       el("span", {className: "on", textContent: (w.service ? SERVICES[w.service] || w.service : "Not on your services") + (w.favorite ? ". In your shows" : "")}),
-      el("span", {className: "note about", textContent: w.overview})))));
+      el("span", {className: "note about", textContent: w.overview}),
+      ...(w.service ? [] : [el("span", {className: "note else", textContent: elsewhere(w.on)})])))));
   $("found").scrollTop = 0;
 };
 $("query").oninput = () => {  // cleared: back to your shows and services
   if ($("query").value) return;
   asked++; tell(""); $("found").hidden = true; $("setup").hidden = false; showSetup();
 };
+function elsewhere(on) {
+  if (!on.length) return "No streaming service listed";
+  if (on[0] === "buy") return "Only to buy or rent";
+  return "On " + on.slice(0, 5).join(", ") + (on.length > 5 ? ` and ${on.length - 5} more` : "");
+}
 async function openShow(w) {
   const mine = ++asked;
   tell(`Getting the episodes of ${w.title}…`);
