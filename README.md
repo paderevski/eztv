@@ -121,6 +121,13 @@ be played. `POST /api/favorite` with `"on": true` or `false` puts a show in the
 page's menu or takes it out; its history is kept either way. Searches are saved for
 a week. `GET /api/setup` lists your shows and services and the API requests used.
 
+Some shows aren't in the main source. If roku.com's own search has one on your
+services, the result has a `loose` ID instead. `POST /api/seasons` with
+`{"roku": "<that ID>"}` lists its seasons, and `POST /api/start` with a `season`
+as well plays an episode from it. There's no saying which one, so these shows can't
+be added to the menu or keep your place. That part of roku.com is undocumented; if it
+stops working, search carries on without it.
+
 There is no password. Keep it on your home network.
 
 ## What it knows about your viewing

@@ -1,8 +1,9 @@
 """Find new shows.
 
 Movie of the Night knows where a show streams and how to start it, but it's missing
-some shows. TVmaze knows nearly every show but not where to watch, so a search asks
-both, and a show without links still turns up.
+some shows. TVmaze knows nearly every show but not where to watch, and Roku's site can
+start many of the missing ones (see rokuweb.py). A search asks all three, so a show
+without links still turns up.
 
 Movie of the Night's free plan has a monthly limit, so searches are saved for a week, and a show
 that's already saved is only fetched again once its copy is a month old.
@@ -17,6 +18,7 @@ import urllib.request
 
 import catalog
 import repair
+import rokuweb
 import start
 
 API = "https://api.movieofthenight.com/v4"
@@ -144,27 +146,37 @@ def search(db, text, kind="series"):
     row = db.execute("SELECT results FROM searches WHERE query = ? AND kind = ? "
                      "AND at > datetime('now', ?)", (query, kind, KEEP_SEARCH)).fetchone()
     results = json.loads(row["results"]) if row else None
-    if results is None or any("airs" not in r for r in results):  # or saved by an older version
-        others = []
-        asking = threading.Thread(target=lambda: others.append(tvmaze(query)))
-        asking.start()
+    if results is None or any("roku" not in r for r in results):  # or saved by an older version
+        others, shows = [], []
+        asking = [threading.Thread(target=lambda: others.append(tvmaze(query))),
+                  threading.Thread(target=lambda: shows.append(rokuweb.search(query)))]
+        for thread in asking:
+            thread.start()
         found = ask(db, "/shows/search/title", title=query, show_type=kind,
                     series_granularity="show")
-        asking.join()
+        for thread in asking:
+            thread.join()
         results = merge([trim(item) for item in found if item.get("imdbId")],
                         others[0] or [], query)
+        rokuweb.attach(results, shows[0] or [])
         with db:
             db.execute("DELETE FROM searches WHERE at <= datetime('now', ?)", (KEEP_SEARCH,))
             db.execute("INSERT OR REPLACE INTO searches (query, kind, results, at) "
                        "VALUES (?, ?, ?, datetime('now', ?))",
                        (query, kind, json.dumps(results),  # half an answer keeps for a day
-                        "0 days" if others[0] is not None else "-6 days"))
+                        "-6 days" if None in (others[0], shows[0]) else "0 days"))
     mine = catalog.my_services(db)  # now, so a change of services needs no new search
     favorites = {r["imdb_id"] for r in db.execute("SELECT imdb_id FROM shows WHERE favorite")}
     for r in results:
         r["service"] = min((s for s in r.pop("offers") if s in mine), default=None,
                            key=catalog.service_rank)
         r["favorite"] = r["id"] in favorites
+        roku = r.pop("roku")
+        r["loose"] = None  # Roku's ID, if that's the only way to play it
+        if roku and not r["service"]:
+            r["service"] = min((s for s in roku["offers"] if s in mine), default=None,
+                               key=catalog.service_rank)
+            r["loose"] = roku["id"] if r["service"] else None
     return sorted(results, key=lambda r: (repair.plain(r["title"]) != repair.plain(query),
                                           r["service"] is None))
 

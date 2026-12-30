@@ -15,6 +15,8 @@
     POST /api/key    {"key": "Select"}
     POST /api/search   {"text": "fargo"}                      find new shows
     POST /api/open     {"show": "tt2802850"}                  save its episodes
+    POST /api/seasons  {"roku": "<id from a search>"}         for shows without episodes
+    POST /api/start    {"roku": "...", "season": 55}          plays one; season can be null
     POST /api/favorite {"show": "tt2802850", "on": true}      in the menu or not
     POST /api/service  {"service": "hbo", "on": true}         yours or not
 
@@ -33,6 +35,7 @@ import catalog
 import finder
 import player
 import repair
+import rokuweb
 import start
 import watcher
 
@@ -101,9 +104,9 @@ def setup():
             "quota": catalog.setting(db, "quota")}
 
 
-def run(choice, label):
+def run(begin, label):
     try:
-        ok, message = player.start_choice(choice)
+        ok, message = begin()
         set_status("playing" if ok else "error",
                    label if ok else f"{label}: {message}")
     except Exception as error:
@@ -131,7 +134,53 @@ def request_play(body):
         choice = player.prepare(show, text.strip(), pick or None, exact=exact)
         label = player.describe(choice)
         set_status("starting", label)
-        threading.Thread(target=run, args=(choice, label), daemon=True).start()
+        threading.Thread(target=run, args=(lambda: player.start_choice(choice), label),
+                         daemon=True).start()
+    except LookupError as error:
+        launching.release()
+        return 404, {"ok": False, "message": str(error)}
+    except BaseException:
+        launching.release()
+        raise
+    return 202, {"ok": True, "message": f"Starting {label}"}
+
+
+def request_seasons(body):
+    if not isinstance(body.get("roku"), str):
+        return 400, {"ok": False, "message": "Which show?"}
+    try:
+        with closing(player.connect()) as db:
+            _, found = rokuweb.choices(db, body["roku"])
+    except LookupError as error:
+        return 404, {"ok": False, "message": str(error)}
+    return 200, {"ok": True, "message": "Ready", "seasons": [
+        {"season": c["season"], "service": c["service"]} for c in found]}
+
+
+def request_start(body):
+    """Play a show we have no episodes of. It doesn't move your place in anything."""
+    roku, season = body.get("roku"), body.get("season")
+    if not isinstance(roku, str) or not (season is None or type(season) is int):
+        return 400, {"ok": False, "message": "Send a show, and a season number or null."}
+    if not launching.acquire(blocking=False):
+        return 409, {"ok": False, "message": "Still starting the last one."}
+    try:
+        with closing(player.connect()) as db:
+            title, found = rokuweb.choices(db, roku)
+        link = next((c for c in found if c["season"] == season), None)
+        if not link:
+            raise LookupError("That season isn't on your services.")
+        label = (title + (f" season {season}" if season is not None else "")
+                 + f" on {catalog.NAMES[link['service']]}")
+
+        def begin():
+            ok, message = player.start_link(link)
+            if ok:
+                watcher.started(start.ROKU_APP[link["service"]], title)
+            return ok, message
+
+        set_status("starting", label)
+        threading.Thread(target=run, args=(begin, label), daemon=True).start()
     except LookupError as error:
         launching.release()
         return 404, {"ok": False, "message": str(error)}
@@ -253,7 +302,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         action = {"/api/play": request_play, "/api/place": request_place,
                   "/api/key": request_key, "/api/search": request_search,
-                  "/api/open": request_open, "/api/favorite": request_favorite,
+                  "/api/open": request_open,
+                  "/api/seasons": request_seasons, "/api/start": request_start,
+                  "/api/favorite": request_favorite,
                   "/api/service": request_service}.get(self.path)
         if not action:
             return self.reply(404, {"ok": False, "message": "Not found."})

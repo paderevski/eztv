@@ -367,10 +367,10 @@ def describe(choice):
             f"{e['title']} on {catalog.NAMES[choice['link']['service']]}")
 
 
-def start_choice(choice, path=catalog.DB):
-    """Launch a prepared choice and log it if it plays. Returns (ok, message)."""
+def start_link(link):
+    """Launch a link. Returns (ok, message)."""
     try:
-        started = launch(choice["link"])
+        started = launch(link)
     except urllib.error.HTTPError as error:
         return False, (f"the TV refused the command (HTTP {error.code}). "
                        "Check Control by mobile apps in its settings. Not logged.")
@@ -379,10 +379,18 @@ def start_choice(choice, path=catalog.DB):
     if not started:
         return False, ("it didn't start; the TV may be on a profile or sign-in "
                        "screen. Not logged.")
+    return True, "playing"
+
+
+def start_choice(choice, path=catalog.DB):
+    """Launch a prepared choice and log it if it plays. Returns (ok, message)."""
+    ok, message = start_link(choice["link"])
+    if not ok:
+        return ok, message
     with closing(connect(path)) as db:
         log(db, choice["show"]["id"], choice["episode"]["season"],
             choice["episode"]["episode"], choice["pick"], choice["link"])
-    return True, "playing"
+    return ok, message
 
 
 def play(name, text="", pick=None, dry=False, path=catalog.DB):

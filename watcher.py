@@ -30,6 +30,14 @@ SERVICE = {app: name for name, app in start.ROKU_APP.items()}
 
 _lock = threading.Lock()
 _latest = (0.0, {"state": "idle"})
+_other = None  # a show started without knowing its episode: app_id, title, at, session
+
+
+def started(app_id, title, now=None):
+    """Note that a show with no saved episodes has just started."""
+    global _other
+    _other = {"app_id": app_id, "title": title, "session": None,
+              "at": int(time.time() if now is None else now)}
 
 
 def snapshot():
@@ -147,9 +155,14 @@ def record(db, snap, now):
     # A session first seen moments before its launch was logged is that launch.
     adopt = (same and launched and not prev["play_id"]
              and abs(launched["at"] - prev["started_at"]) <= 60)
+    other = (_other if _other and not _other["session"] and not launched
+             and _other["app_id"] == app and now - _other["at"] <= LAUNCH_WINDOW else None)
+    adopt_other = (other and same and not prev["play_id"]
+                   and abs(other["at"] - prev["started_at"]) <= 60)
 
     with db:
-        if same and not restarted and (adopt or not launched):
+        if (same and not restarted and (adopt or not launched)
+                and (adopt_other or not other)):
             sid = prev["id"]
             gap = now - prev["last_seen"]
             watched = gap if snap["state"] == "play" and gap <= 3 * INTERVAL else 0
@@ -161,7 +174,7 @@ def record(db, snap, now):
                 (now, watched, duration, position, position, duration, sid))
         else:
             source, episode, pick = (None, (None, None, None), None)
-            if not launched:
+            if not launched and not other:
                 source, episode, pick = identify(db, prev, snap, restarted, now)
             sid = db.execute(
                 """INSERT INTO sessions (app_id, app, show_id, season, episode, source,
@@ -175,6 +188,11 @@ def record(db, snap, now):
                    source = 'launch', pick = ?, play_id = ? WHERE id = ?""",
                 (launched["show_id"], launched["season"], launched["episode"],
                  launched["pick"], launched["id"], sid))
+
+        if other:  # whatever we guessed, it isn't an episode we know
+            db.execute("UPDATE sessions SET show_id = NULL, season = NULL, episode = NULL, "
+                       "source = NULL, pick = NULL WHERE id = ?", (sid,))
+            other["session"] = sid
 
         row = db.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
         if row["duration"]:
@@ -223,6 +241,8 @@ def look(db, now=None):
         result.update(show=e["show"], season=session["season"],
                       episode=session["episode"], title=e["title"],
                       sure=session["source"] != "autoplay")
+    elif session and _other and _other["session"] == session["id"]:
+        result.update(show=_other["title"], sure=True)
     return result
 
 
@@ -246,7 +266,7 @@ def describe(now):
         what = f"{now['show']} S{now['season']} E{now['episode']} {now['title']}"
         what = what if now["sure"] else f"probably {what}"
     else:
-        what = "something"
+        what = now.get("show") or "something"
     clock = f"{now['position'] / 60:.0f}"
     if now["duration"]:
         clock += f" of {now['duration'] / 60:.0f}"
