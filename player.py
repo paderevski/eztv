@@ -113,6 +113,14 @@ def abandoned(db, play):
     return bool(row["n"]) and not row["finished"] and time.time() - row["seen"] > 120
 
 
+def on_now(db, show_id):
+    """(season, episode) of this show if it's on the TV, else None."""
+    row = db.execute("SELECT * FROM sessions ORDER BY id DESC LIMIT 1").fetchone()
+    if row and row["show_id"] == show_id and time.time() - row["last_seen"] <= 120:
+        return row["season"], row["episode"]
+    return None
+
+
 def choose(db, show, pick, text=""):
     sid = show["id"]
     if pick == "match":
@@ -135,9 +143,10 @@ def choose(db, show, pick, text=""):
         if last:
             place = (last["season"], last["episode"])
             again = abandoned(db, last)
+            showing = on_now(db, sid)  # "next" during an episode means skip it
             for e, link in options:
                 here = (e["season"], e["episode"])
-                if here > place or (again and here == place):
+                if here != showing and (here > place or (again and here == place)):
                     return e, link
         return options[0]  # never started, or finished: from the top
 
