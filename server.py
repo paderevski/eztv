@@ -37,6 +37,10 @@ import watcher
 
 PORT = 8765
 PAGE = Path(__file__).with_name("index.html")
+ICON = Path(__file__).with_name("icon.png")
+MANIFEST = {"name": "eztv", "start_url": "/", "display": "standalone",
+            "background_color": "#17182b", "theme_color": "#17182b",
+            "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png"}]}
 KEYS = {"Up", "Down", "Left", "Right", "Select", "Back", "Home", "Play",
         "InstantReplay", "VolumeUp", "VolumeDown", "PowerOff"}
 
@@ -214,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, code, body, kind="application/json"):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
-        self.send_header("Content-Type", f"{kind}; charset=utf-8")
+        self.send_header("Content-Type", kind if kind == "image/png" else f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -230,6 +234,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(404, {"ok": False, "message": str(error)})
         elif self.path == "/":
             self.reply(200, PAGE.read_bytes(), "text/html")
+        elif self.path == "/icon.png":
+            self.reply(200, ICON.read_bytes(), "image/png")
+        elif self.path == "/manifest.json":
+            self.reply(200, MANIFEST)
         elif url.path == "/api/shows":
             self.reply(200, list_shows(parse_qs(url.query).get("also", [None])[0]))
         elif self.path == "/api/setup":

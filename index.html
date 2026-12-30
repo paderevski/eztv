@@ -6,10 +6,16 @@
 <meta name="theme-color" content="#e8e9f4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#17182b" media="(prefers-color-scheme: dark)">
 <title>TV</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="eztv">
 <style>
   :root { color-scheme: light dark; --bg: light-dark(#e8e9f4, #17182b); --panel: light-dark(#fff, #25274a); --key: light-dark(#fff, #2e3159);
     --press: light-dark(#cdd0ea, #474b85); --ink: light-dark(#1c1d38, #f1f1fb); --dim: light-dark(#575a7d, #abadcf); --line: light-dark(#cfd1e6, #3b3e6b);
-    --go: #ffc163; --go-ink: #2a1a00; --mark: light-dark(#965000, #ffc163); --bad: light-dark(#b0243f, #ff9dab); }
+    --go: #ffc163; --go-ink: #2a1a00; --soft: light-dark(#ffedd0, #523a14); --mark: light-dark(#965000, #ffc163); --bad: light-dark(#b0243f, #ff9dab); }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 ui-rounded, "SF Pro Rounded", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
   main { max-width: 460px; margin: 0 auto; padding: 0 16px 24px; }
@@ -30,7 +36,7 @@
   #status:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; line-height: 1.3; color: var(--mark); }
   #status.error { color: var(--bad); }
   #status:not(:empty) ~ * { display: none; }  /* a message takes the place of what's on */
-  #title { font-size: 22px; font-weight: 700; line-height: 1.2; }
+  #title { font-size: 22px; font-weight: 700; line-height: 26px; }
   #title.idle { font-size: 16px; font-weight: 600; color: var(--dim); }
   #title, #ep { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #times { display: flex; justify-content: space-between; gap: 12px; color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -58,6 +64,12 @@
   #ring button:active { background: var(--go); color: var(--go-ink); }
   #ok { position: absolute; inset: 31%; padding: 0; border-radius: 50%; font-size: 18px; font-weight: 700; box-shadow: 0 0 0 7px var(--bg); }
   #ok:active { background: var(--go); color: var(--go-ink); }
+
+  /* On a tall screen, spread out toward the thumb. 720px is everything at its tallest. */
+  @media (min-height: 720px) {
+    main { --spare: clamp(0px, 100svh - 720px, 240px); }
+    #remote, #jump { margin-top: calc(var(--spare) / 2); }
+  }
 
   /* Pick something to play */
   #jump { padding: 8px; border-radius: 24px; background: var(--panel); }
@@ -91,19 +103,20 @@
   .row button::after, #add::after { content: ""; position: absolute; inset: -4px; }  /* easier to tap than it looks */
   .row button { flex: 1; background: var(--bg); }
   .row button:active { background: var(--press); }
-  .row .go { background: light-dark(#ffedd0, #523a14); color: var(--mark); }
+  .row .go { background: var(--soft); color: var(--mark); }
 
   /* The guide */
   dialog { width: 100%; max-width: 640px; height: 100dvh; max-height: none; margin: 0 auto; padding: 0; border: 0; background: var(--bg); color: var(--ink); }
   dialog[open] { display: flex; flex-direction: column; }
   html:has(dialog[open]) { overflow: hidden; }
-  #tools { display: flex; gap: 8px; padding: 12px 16px; }
+  #tools { display: flex; gap: 8px; padding: 4px 16px 12px; }
+  #tools select, #tools input { min-height: 38px; border-radius: 12px; }
+  #tools :focus-visible { outline-width: 2px; outline-offset: 0; }
   #season { flex: 0 0 auto; }
   #text { flex: 1; min-width: 0; padding: 0 14px; }
   #text::placeholder { color: var(--dim); opacity: 1; }
-  #close { margin-left: auto; font-weight: 600; background: none; color: var(--mark); }
   #list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 32px; position: relative; }
-  #list h2 { position: sticky; top: 0; margin: 0; padding: 10px 12px 8px; background: var(--bg); font-size: 20px; }
+  #list h2 { position: sticky; top: 0; margin: 0; padding: 10px 12px 8px; background: var(--bg); color: var(--dim); font-size: 16px; }
   #list button { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 8px; width: 100%; padding: 12px; border-radius: 18px; text-align: left; background: none; }
   #list button:active { background: var(--press); }
   #list button:focus-visible { outline-offset: -3px; }
@@ -115,11 +128,14 @@
   #none { padding: 0 12px; color: var(--dim); }
 
   /* Find something new */
-  #finder { display: flex; gap: 8px; padding: 12px 16px; }
+  #finder { display: flex; gap: 8px; padding: 4px 16px 12px; }
+  #finder input, #finder .go { min-height: 38px; border-radius: 12px; }
+  #finder :focus-visible { outline-width: 2px; outline-offset: 0; }
   #finder input { flex: 1; min-width: 0; padding: 0 14px; }
   #finder input::placeholder { color: var(--dim); opacity: 1; }
-  #finder .go { background: var(--go); color: var(--go-ink); font-weight: 700; }
-  #finder [type=button] { padding: 0 8px; font-weight: 600; background: none; color: var(--mark); }
+  #finder .go { position: relative; flex: none; width: 52px; padding: 0; background: var(--soft); color: var(--mark); }
+  #finder .go::after { content: ""; position: absolute; inset: -4px; }
+  #finder .go:active { background: var(--press); }
   #findNote:not(:empty) { padding: 0 20px 8px; color: var(--dim); }
   #findNote.error { color: var(--bad); }
   #found, #setup { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 32px; }
@@ -132,7 +148,11 @@
   #found .on { font-size: 14px; color: var(--mark); }
   #found button:disabled .on { color: var(--dim); }
   #found .about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; }
-  #setup h2 { margin: 16px 12px 4px; font-size: 20px; }
+  #setup summary { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 12px; border-radius: 14px; font-size: 18px; font-weight: 600; cursor: pointer; list-style: none; }
+  #setup summary::-webkit-details-marker { display: none; }
+  #setup summary::after { content: ""; width: 8px; height: 8px; margin: -4px 6px 0 auto; border: solid var(--dim); border-width: 0 2px 2px 0; rotate: 45deg; }
+  #setup [open] > summary::after { margin-top: 4px; rotate: 225deg; }
+  #setup summary:focus-visible { outline-offset: -3px; }
   #setup p { margin: 4px 12px; }
   #setup .item { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 12px; }
   #setup .item button { flex: none; background: none; font-weight: 600; color: var(--mark); }
@@ -143,9 +163,9 @@
   /* Places to go back to */
   #recent { height: fit-content; max-height: 85dvh; max-width: 460px; margin: auto auto 0; border-radius: 24px 24px 0 0; background: var(--panel); }
   #recent::backdrop { background: rgb(10 11 30 / .6); }
-  #recent header { display: flex; align-items: center; padding: 8px 8px 0 20px; }
-  #recent h2 { flex: 1; margin: 0; font-size: 20px; }
-  #recent header button { font-weight: 600; background: none; color: var(--mark); }
+  dialog header { display: flex; align-items: center; padding: 8px 8px 0 20px; }
+  dialog header h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 20px; }
+  dialog header button { font-weight: 600; background: none; color: var(--mark); }
   #places { overflow-y: auto; padding: 4px 8px 20px; }
   #places p { margin: 8px 12px; color: var(--dim); }
   #places button { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; padding: 12px; border-radius: 18px; text-align: left; background: none; }
@@ -207,19 +227,19 @@
     </div>
   </section>
 </main>
-<dialog id="guide" aria-label="Episodes">
+<dialog id="guide" aria-labelledby="guideTitle">
+  <header><h2 id="guideTitle"></h2><button id="close">Close</button></header>
   <div id="tools">
     <select id="season" aria-label="Jump to season"></select>
-    <input id="text" type="search" placeholder="Search" aria-label="Search titles and descriptions" autocomplete="off">
-    <button id="close">Close</button>
+    <input id="text" type="search" placeholder="Search episodes" aria-label="Search titles and descriptions" autocomplete="off">
   </div>
   <div id="list"></div>
 </dialog>
-<dialog id="findShow" aria-label="Find a show">
+<dialog id="findShow" aria-labelledby="findTitle">
+  <header><h2 id="findTitle">Find a show</h2><button id="closeFind">Close</button></header>
   <form id="finder">
     <input id="query" type="search" placeholder="Title of a show" aria-label="Title of a show" autocomplete="off" enterkeyhint="search" maxlength="100">
-    <button class="go">Search</button>
-    <button type="button" id="closeFind">Close</button>
+    <button class="go" aria-label="Search" title="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L20 20"/></svg></button>
   </form>
   <div id="findNote" role="status"></div>
   <div id="found" hidden></div>
@@ -238,8 +258,19 @@ let trying = localStorage.getItem("trying") === localStorage.getItem("show") ? l
 const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
   return (h ? h + ":" + p(m) : m) + ":" + p(s % 60); };
 
+// Shrink a long show name to fit on its line, down to a point.
+function fit() {
+  const t = $("title");
+  t.style.fontSize = "";
+  if (t.className !== "idle" && t.scrollWidth > t.clientWidth) t.style.fontSize = Math.max(16, Math.floor(22 * t.clientWidth / t.scrollWidth * 2) / 2) + "px";
+}
+
 // Between polls, move the clock along ourselves.
 function draw() {
+  drawOn();
+  fit();
+}
+function drawOn() {
   const active = on && (on.state === "playing" || on.state === "paused");
   $("title").className = active ? "" : "idle";
   if (!active) {
@@ -377,6 +408,7 @@ function openGuide() {
   }
   $("list").replaceChildren(el("p", {id: "none", hidden: true, textContent: "No episodes match."}), ...kids);
   $("season").replaceChildren(...[...new Set(episodes.map(e => e.season))].map(n => new Option(seasonName(n), n)));
+  $("guideTitle").textContent = s.title;
   $("text").value = ""; $("text").hidden = !s.searchable;
   $("guide").showModal();
   $("close").focus({preventScroll: true});
@@ -444,6 +476,11 @@ async function setPlace(e) {
 
 // Find a show. Before a search it lists your shows and services, to change them.
 let asked = 0;
+const opened = {};  // which lists are unfolded
+function fold(name, count, ...kids) {
+  return el("details", {open: !!opened[name], ontoggle: ev => { opened[name] = ev.target.open; }},
+    el("summary", {}, name, el("span", {className: "note", textContent: count})), ...kids);
+}
 function tell(text, error) { $("findNote").textContent = text; $("findNote").className = error ? "error" : ""; }
 function openFind() {
   $("query").value = ""; $("found").hidden = true; $("setup").hidden = false; tell("");
@@ -457,19 +494,19 @@ async function showSetup() {
   catch { return tell("Can't reach the server.", true); }
   const top = $("setup").scrollTop, q = s.quota;
   $("setup").replaceChildren(
-    el("h2", {textContent: "Your shows"}),
-    ...(s.shows.length ? s.shows.map(w => el("div", {className: "item"}, el("span", {textContent: w.title}),
-      el("button", {textContent: "Remove", ariaLabel: "Remove " + w.title, onclick: () => remove(w)}))) : [el("p", {className: "note", textContent: "None yet. Search for one above."})]),
-    el("h2", {textContent: "Your services"}),
+    fold("Your shows", s.shows.length, ...(s.shows.length ? s.shows.map(w => el("div", {className: "item"}, el("span", {textContent: w.title}),
+      el("button", {textContent: "Remove", ariaLabel: "Remove " + w.title, onclick: () => remove(w)}))) : [el("p", {className: "note", textContent: "None yet. Search for one above."})])),
+    fold("Your services", s.services.filter(v => v.on).length,
     el("p", {className: "note", textContent: "Only these are used to play things. If you pay for one through Prime Video, tick that one and not the app."}),
     ...s.services.map(v => {
       const box = el("input", {type: "checkbox", checked: v.on, onchange: async () => {
         const r = await post("/api/service", {service: v.id, on: box.checked});
         if (!r.ok) box.checked = !box.checked;
         tell(r.ok ? "" : r.message, !r.ok); load();
+        box.closest("details").querySelector("summary .note").textContent = $("setup").querySelectorAll("input:checked").length;
       }});
       return el("label", {className: "item"}, el("span", {textContent: SERVICES[v.id] || v.id}), box);
-    }),
+    })),
     ...(q ? [el("p", {className: "note", textContent: `${q.used.toLocaleString()} of ${q.limit.toLocaleString()} lookups used this month, as of the last search.`})] : []));
   $("setup").scrollTop = top;
 }
@@ -550,6 +587,7 @@ document.querySelector("main").onclick = async ev => {
   else setTimeout(look, 2200);
 };
 document.addEventListener("visibilitychange", look);
+addEventListener("resize", fit);
 setInterval(look, 5000);
 setInterval(draw, 1000);
 poll();

@@ -42,6 +42,8 @@ python3 player.py history
 python3 player.py now                      # what's on the TV
 ```
 
+On an iPhone, Share > Add to Home Screen gives the page an icon and a full screen.
+
 Add `--dry` to a `play` command to see the choice without touching the TV.
 
 ## Run at boot (Linux with systemd)
