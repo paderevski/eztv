@@ -54,6 +54,44 @@ Check it with `systemctl status eztv@$USER`, read its log with
 `journalctl -u eztv@$USER -e`, and after a `git pull` run
 `sudo systemctl restart eztv@$USER`.
 
+## A name without a port (Raspberry Pi)
+
+The files in `pi/` give the page the address `http://eztv.local`. nginx answers on
+port 80 and picks a service by name, and `mdns@.service` announces the name.
+
+```bash
+sudo apt install nginx avahi-daemon avahi-utils
+sudo cp ~/eztv/pi/eztv.conf /etc/nginx/conf.d/
+sudo cp ~/eztv/pi/mdns@.service /etc/systemd/system/
+sudo nginx -t && sudo systemctl reload nginx
+sudo systemctl daemon-reload
+sudo systemctl enable --now mdns@eztv
+```
+
+If the Pi also runs Pi-hole, it needs version 6, and its admin page has to give up
+port 80 before nginx is installed:
+
+```bash
+sudo pihole-FTL --config webserver.port "127.0.0.1:8080"
+sudo systemctl restart pihole-FTL          # DNS stops for a moment
+```
+
+Then, once nginx is installed, send every other name to Pi-hole, so
+`http://pihole.local/admin` keeps working:
+
+```bash
+sudo rm /etc/nginx/sites-enabled/default   # a link to nginx's sample site
+sudo cp ~/eztv/pi/pihole.conf /etc/nginx/conf.d/
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+If the Pi has a firewall, allow port 80 from your home network. Some older Android
+phones can't find `.local` names. For those, add a DNS record for
+`eztv.home.arpa` that points to the Pi.
+
+To add another service, copy `eztv.conf` with a new name and port, reload nginx, and
+run `sudo systemctl enable --now mdns@<name>`.
+
 ## API
 
 ```bash

@@ -1,0 +1,18 @@
+# Announces an extra .local name for this computer. The name goes after the @,
+# so mdns@eztv announces eztv.local. Needs avahi-daemon and avahi-utils.
+# The address is read at start: restart this if the computer's address changes.
+
+[Unit]
+Description=Announce %i.local on the home network
+Requires=avahi-daemon.service
+After=avahi-daemon.service network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/bin/sh -c 'exec avahi-publish -a -R %i.local "$$(hostname -I | cut -d" " -f1)"'
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
