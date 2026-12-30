@@ -16,7 +16,7 @@ import urllib.request
 from collections import Counter
 
 API = "https://api.tvmaze.com"
-NUMBERED = re.compile(r"^S(\d+):?\s*E\d+\s*[-:]?\s*", re.I)
+NUMBERED = re.compile(r"^S(\d+)\s*:?\s*E(\d+)\b\s*[-–:]?\s*", re.I)
 PLACEHOLDER = re.compile(r"^Episode \d+$", re.I)
 
 
@@ -38,6 +38,30 @@ def fetch(imdb_id):
 def plain(title):
     title = NUMBERED.sub("", title).lower().replace("&", "and").replace("-", " ")
     return re.sub(r"[^a-z0-9 ]", "", re.sub(r"^(the|a) ", "", title)).strip()
+
+
+def tidy(db, show_id=None):
+    """Take "S01:E05 - " off the front of titles.
+
+    One with another season's number stays as it is, for repair to see: the title is
+    probably wrong. A different episode number only suggests another running order.
+    """
+    moved = Counter()
+    with db:
+        for e in db.execute("SELECT e.*, s.title AS show FROM episodes e JOIN shows s "
+                            "ON s.id = e.show_id WHERE e.title LIKE 'S%' "
+                            "AND (? IS NULL OR e.show_id = ?)", (show_id, show_id)).fetchall():
+            match = NUMBERED.match(e["title"])
+            if not match or int(match.group(1)) != e["season"]:
+                continue
+            moved[e["show"]] += int(match.group(2)) != e["episode"]
+            db.execute(
+                "UPDATE episodes SET title = ? WHERE show_id = ? AND season = ? AND episode = ?",
+                (e["title"][match.end():] or f"Episode {e['episode']}",
+                 e["show_id"], e["season"], e["episode"]))
+    for name, count in moved.items():
+        if count:
+            print(f"{name}: {count} episodes are numbered differently in their titles")
 
 
 def alike(a, b):

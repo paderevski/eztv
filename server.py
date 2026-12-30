@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, urlsplit
 import catalog
 import finder
 import player
+import repair
 import start
 import watcher
 
@@ -277,6 +278,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    with closing(player.connect()) as db:
+        repair.tidy(db)  # shows saved by an older version
     print(f"http://localhost:{port}  (Ctrl-C to stop)")
     threading.Thread(target=watcher.run, daemon=True).start()
     try:

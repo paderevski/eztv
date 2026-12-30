@@ -243,6 +243,7 @@ def episode_links(db, show_id, season, episode, playable_only=False):
 
 def fix(db, show_id):
     show = db.execute("SELECT * FROM shows WHERE id = ?", (show_id,)).fetchone()
+    repair.tidy(db, show_id)
     result = repair.repair(db, show)
     if result is None:
         print(f"{show['title']}: couldn't reach TVmaze, so run repair later")
