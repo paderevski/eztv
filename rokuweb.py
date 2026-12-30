@@ -2,12 +2,13 @@
 
 The search behind roku.com/whats-on needs no key. It says which services have a show,
 with a play ID for the show and one for each season, but doesn't list episodes. So this
-can start a show, or a season of it, but can't say or choose which episode.
+can start a random episode of a show, but can't say or choose which.
 
 It isn't documented and could change or go away. Then search does without it.
 """
 
 import json
+import random
 import re
 import urllib.error
 import urllib.parse
@@ -29,6 +30,11 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS roku_shows (
     id          TEXT PRIMARY KEY,
     links       TEXT NOT NULL,              -- JSON, see links()
+    at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS roku_plays (
+    id          INTEGER PRIMARY KEY,
+    content_id  TEXT NOT NULL,
     at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
@@ -113,22 +119,35 @@ def links(db, roku_id):
 
 
 def choices(db, roku_id):
-    """(title, [{season, service, content_id}]) on your services, newest season first.
+    """(title, {service: [play IDs]}) on your services, best first. Raises LookupError.
 
-    The last one has season None, for the show as a whole. Raises LookupError.
+    Season numbers are left out because they're wrong: Roku says which season each ID
+    is from, but the services' own pages disagree nearly every time.
     """
     data = links(db, roku_id)
     if data is None:
         raise LookupError("Roku's site isn't answering. Try again in a minute.")
-    mine = catalog.my_services(db)
-    found = []
-    # Some seasons are numbered by year. They're odds and ends, so they go last.
-    numbers = sorted(map(int, data["seasons"]), key=lambda n: (n >= 1900, -n))
-    for number, options in [*((n, data["seasons"][str(n)]) for n in numbers),
-                            (None, data["show"])]:
-        service = min((s for s in options if s in mine), default=None, key=catalog.service_rank)
-        if service:
-            found.append({"season": number, "service": service, "content_id": options[service]})
+    mine, found = catalog.my_services(db), {}
+    for options in [data["show"], *data["seasons"].values()]:
+        for service, content_id in options.items():
+            if service in mine and content_id not in found.setdefault(service, []):
+                found[service].append(content_id)
     if not found:
         raise LookupError("It isn't on your services after all.")
-    return data["title"], found
+    return data["title"], {s: found[s] for s in sorted(found, key=catalog.service_rank)}
+
+
+def surprise(db, found, service=None):
+    """A random (service, play ID) you haven't had, or else the one from longest ago."""
+    options = [(s, i) for s in found if service in (None, s) for i in found[s]]
+    if not options:
+        raise LookupError("It isn't on that service.")
+    last = {r["content_id"]: r["n"] for r in db.execute(
+        "SELECT content_id, max(id) AS n FROM roku_plays GROUP BY content_id")}
+    fresh = [o for o in options if o[1] not in last]
+    return random.choice(fresh) if fresh else min(options, key=lambda o: last[o[1]])
+
+
+def log(db, content_id):
+    with db:
+        db.execute("INSERT INTO roku_plays (content_id) VALUES (?)", (content_id,))

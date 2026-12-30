@@ -15,8 +15,8 @@
     POST /api/key    {"key": "Select"}
     POST /api/search   {"text": "fargo"}                      find new shows
     POST /api/open     {"show": "tt2802850"}                  save its episodes
-    POST /api/seasons  {"roku": "<id from a search>"}         for shows without episodes
-    POST /api/start    {"roku": "...", "season": 55}          plays one; season can be null
+    POST /api/sources  {"roku": "<id from a search>"}         for shows without episodes
+    POST /api/start    {"roku": "...", "service": "hulu"}     a random one; service is optional
     POST /api/favorite {"show": "tt2802850", "on": true}      in the menu or not
     POST /api/service  {"service": "hbo", "on": true}         yours or not
 
@@ -145,7 +145,7 @@ def request_play(body):
     return 202, {"ok": True, "message": f"Starting {label}"}
 
 
-def request_seasons(body):
+def request_sources(body):
     if not isinstance(body.get("roku"), str):
         return 400, {"ok": False, "message": "Which show?"}
     try:
@@ -153,30 +153,29 @@ def request_seasons(body):
             _, found = rokuweb.choices(db, body["roku"])
     except LookupError as error:
         return 404, {"ok": False, "message": str(error)}
-    return 200, {"ok": True, "message": "Ready", "seasons": [
-        {"season": c["season"], "service": c["service"]} for c in found]}
+    return 200, {"ok": True, "message": "Ready", "services": [
+        {"service": s, "episodes": len(ids)} for s, ids in found.items()]}
 
 
 def request_start(body):
-    """Play a show we have no episodes of. It doesn't move your place in anything."""
-    roku, season = body.get("roku"), body.get("season")
-    if not isinstance(roku, str) or not (season is None or type(season) is int):
-        return 400, {"ok": False, "message": "Send a show, and a season number or null."}
+    """Play something from a show we have no episodes of. It moves nobody's place."""
+    roku, service = body.get("roku"), body.get("service")
+    if not isinstance(roku, str) or not isinstance(service, (str, type(None))):
+        return 400, {"ok": False, "message": "Send a show, and a service or null."}
     if not launching.acquire(blocking=False):
         return 409, {"ok": False, "message": "Still starting the last one."}
     try:
         with closing(player.connect()) as db:
             title, found = rokuweb.choices(db, roku)
-        link = next((c for c in found if c["season"] == season), None)
-        if not link:
-            raise LookupError("That season isn't on your services.")
-        label = (title + (f" season {season}" if season is not None else "")
-                 + f" on {catalog.NAMES[link['service']]}")
+            service, content_id = rokuweb.surprise(db, found, service)
+        label = f"{title} on {catalog.NAMES[service]}"
 
         def begin():
-            ok, message = player.start_link(link)
+            ok, message = player.start_link({"service": service, "content_id": content_id})
             if ok:
-                watcher.started(start.ROKU_APP[link["service"]], title)
+                watcher.started(start.ROKU_APP[service], title)
+                with closing(player.connect()) as db:
+                    rokuweb.log(db, content_id)
             return ok, message
 
         set_status("starting", label)
@@ -303,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
         action = {"/api/play": request_play, "/api/place": request_place,
                   "/api/key": request_key, "/api/search": request_search,
                   "/api/open": request_open,
-                  "/api/seasons": request_seasons, "/api/start": request_start,
+                  "/api/sources": request_sources, "/api/start": request_start,
                   "/api/favorite": request_favorite,
                   "/api/service": request_service}.get(self.path)
         if not action:

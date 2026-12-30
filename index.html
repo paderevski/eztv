@@ -176,7 +176,7 @@
   #loose form { display: flex; gap: 8px; padding: 0 16px 28px; }
   #loose select, #loose .go { min-height: 44px; border-radius: 12px; }
   #loose select { flex: 1; min-width: 0; background-color: var(--bg); }
-  #loose .go { flex: none; padding: 0 28px; font-weight: 600; background: var(--soft); color: var(--mark); }
+  #loose .go { flex: 1; padding: 0 12px; white-space: nowrap; font-weight: 600; background: var(--soft); color: var(--mark); }
   #loose .go:active { background: var(--press); }
   #places { overflow-y: auto; padding: 4px 8px 20px; }
   #places p { margin: 8px 12px; color: var(--dim); }
@@ -263,8 +263,8 @@
 </dialog>
 <dialog id="loose" aria-labelledby="looseTitle">
   <header><h2 id="looseTitle"></h2><button id="closeLoose">Close</button></header>
-  <p class="note">Plays one episode, but we can't tell which. It won't keep your place.</p>
-  <form id="startLoose"><select id="looseSeason" aria-label="Season"></select><button class="go">Play</button></form>
+  <p class="note">Plays an episode at random. We can't tell which one it will be.</p>
+  <form id="startLoose"><select id="looseService" aria-label="Service"></select><button class="go">Surprise me</button></form>
 </dialog>
 <script>
 const $ = id => document.getElementById(id);
@@ -552,7 +552,7 @@ $("finder").onsubmit = async ev => {
     el("span", {}, el("b", {textContent: w.title + (w.year ? ` (${w.year})` : "")}),
       el("span", {className: "on", textContent: (w.service ? SERVICES[w.service] || w.service : w.on.length ? "Not on your services" : "No direct links for this one") + (w.favorite ? ". In your shows" : "")}),
       el("span", {className: "note about", textContent: w.overview}),
-      ...(w.service && !w.loose ? [] : [el("span", {className: "note else", textContent: w.loose ? "Plays one episode, not in order" : elsewhere(w)})])))));
+      ...(w.service && !w.loose ? [] : [el("span", {className: "note else", textContent: w.loose ? "Plays a random episode" : elsewhere(w)})])))));
   $("found").scrollTop = 0;
 };
 $("query").oninput = () => {  // cleared: back to your shows and services
@@ -583,20 +583,21 @@ async function openLoose(w) {
   const mine = ++asked;
   tell(`Looking up ${w.title}…`);
   $("found").inert = true;
-  const r = await post("/api/seasons", {roku: w.loose});
+  const r = await post("/api/sources", {roku: w.loose});
   $("found").inert = false;
   if (mine !== asked) return;  // closed, or searched again
   tell(r.ok ? "" : r.message, !r.ok);
   if (!r.ok) return;
   $("looseTitle").textContent = w.title;
-  $("looseSeason").replaceChildren(...r.seasons.map(s =>
-    new Option(`${s.season === null ? "Any season" : seasonName(s.season)} on ${SERVICES[s.service] || s.service}`, s.season ?? "")));
+  const many = r.services.length > 1;
+  $("looseService").replaceChildren(...(many ? [new Option("Any service", "")] : []),
+    ...r.services.map(s => new Option(SERVICES[s.service] || s.service, s.service)));
   $("startLoose").onsubmit = async ev => {
     ev.preventDefault();
-    const n = $("looseSeason").value;
+    const service = $("looseService").value || null;
     $("loose").close(); $("findShow").close();
     busy(true);
-    const r = await post("/api/start", {roku: w.loose, season: n === "" ? null : +n});
+    const r = await post("/api/start", {roku: w.loose, service});
     say(r.message, !r.ok);
     if (r.ok) poll(); else busy(false);
   };
