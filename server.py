@@ -3,10 +3,12 @@
     python server.py            # then open http://<this computer>:8765
 
     GET  /api/shows
+    GET  /api/episodes?show=tt0386676
     GET  /api/status                                          the last launch
     GET  /api/now                                             what's on the TV
     POST /api/play   {"show": "office", "text": "christmas"}   text is optional
                      {"show": "office", "pick": "random"}      pick: next or random
+                     {"show": "office", "season": 2, "episode": 10}
     POST /api/key    {"key": "Select"}
 
 Anyone on the home network can use it. Don't expose it to the internet.
@@ -18,6 +20,7 @@ import threading
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import player
 import start
@@ -48,10 +51,16 @@ def list_shows():
             shows.append({
                 "id": show["imdb_id"], "title": show["title"],
                 "searchable": show["imdb_id"] not in player.ANY_EPISODE_ONLY,
+                "season": e["season"], "episode": e["episode"],
                 "next": f"S{e['season']} E{e['episode']} {e['title']}",
                 "service": link["service"],
             })
     return sorted(shows, key=lambda s: s["title"].removeprefix("The "))
+
+
+def list_episodes(name):
+    with closing(player.connect()) as db:
+        return player.episode_list(db, player.find_show(db, name))
 
 
 def run(choice, label):
@@ -73,10 +82,15 @@ def request_play(body):
         return 400, {"ok": False, "message": "Which show?"}
     if pick not in ("", "next", "random") or (text.strip() and pick):
         return 400, {"ok": False, "message": "Use text, or pick next or random."}
+    exact = None
+    if "season" in body or "episode" in body:
+        exact = body.get("season"), body.get("episode")
+        if not all(type(n) is int for n in exact) or text.strip() or pick:
+            return 400, {"ok": False, "message": "Send season and episode numbers."}
     if not launching.acquire(blocking=False):
         return 409, {"ok": False, "message": "Still starting the last one."}
     try:
-        choice = player.prepare(show, text.strip(), pick or None)
+        choice = player.prepare(show, text.strip(), pick or None, exact=exact)
         label = player.describe(choice)
         set_status("starting", label)
         threading.Thread(target=run, args=(choice, label), daemon=True).start()
@@ -111,7 +125,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == "/":
+        url = urlsplit(self.path)
+        if url.path == "/api/episodes":
+            try:
+                self.reply(200, list_episodes(parse_qs(url.query).get("show", [""])[0]))
+            except LookupError as error:
+                self.reply(404, {"ok": False, "message": str(error)})
+        elif self.path == "/":
             self.reply(200, PAGE.read_bytes(), "text/html")
         elif self.path == "/api/shows":
             self.reply(200, list_shows())

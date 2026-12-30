@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS plays (
     show_id     TEXT NOT NULL,
     season      INTEGER NOT NULL,
     episode     INTEGER NOT NULL,
-    pick        TEXT NOT NULL,              -- next, random, match, mark, seen
+    pick        TEXT NOT NULL,              -- next, chosen, random, match, mark, seen
     service     TEXT,
     content_id  TEXT,                       -- identifies what really played
     played_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -138,7 +138,7 @@ def choose(db, show, pick, text=""):
     if pick == "next":  # one-off random and match plays don't move your place
         last = db.execute(
             "SELECT * FROM plays WHERE show_id = ? "
-            "AND pick IN ('next', 'mark') ORDER BY id DESC LIMIT 1", (sid,)
+            "AND pick IN ('next', 'chosen', 'mark') ORDER BY id DESC LIMIT 1", (sid,)
         ).fetchone()
         if last:
             place = (last["season"], last["episode"])
@@ -161,6 +161,48 @@ def choose(db, show, pick, text=""):
     if fresh:
         return random.choice(fresh)
     return min(options, key=lambda o: played[o[1]["content_id"]]["id"])
+
+
+def choose_exact(db, show, season, episode):
+    row = db.execute(
+        "SELECT * FROM episodes WHERE show_id = ? AND season = ? AND episode = ?",
+        (show["id"], season, episode)).fetchone()
+    if not row:
+        raise LookupError(f"{show['title']} has no S{season} E{episode}")
+    options = playable(db, show["id"], [row])
+    if not options:
+        raise LookupError(f"{show['title']} S{season} E{episode} isn't on your services")
+    return options[0]
+
+
+def episode_list(db, show):
+    """Every episode, with the service that would play it and whether it's been seen."""
+    sid = show["id"]
+    rank = {name: n for n, name in enumerate(catalog.PREFERRED)}
+    service = {}
+    for l in db.execute(
+        "SELECT * FROM links WHERE show_id = ? AND type IN ('subscription', 'free') "
+        "ORDER BY season, episode, position", (sid,)):
+        key = l["season"], l["episode"]
+        if l["service"] in start.ROKU_APP and (
+                key not in service
+                or rank.get(l["service"], 99) < rank.get(service[key], 99)):
+            service[key] = l["service"]
+    seen = {tuple(r) for r in db.execute(
+        """SELECT season, episode FROM sessions WHERE show_id = ? AND finished = 1
+           UNION
+           SELECT season, episode FROM plays WHERE show_id = ? AND pick != 'mark'
+           AND id NOT IN (SELECT play_id FROM sessions WHERE play_id IS NOT NULL)""",
+        (sid, sid))}
+    marks = [tuple(r) for r in db.execute(
+        "SELECT season, episode FROM plays WHERE show_id = ? AND pick = 'mark'", (sid,))]
+    upto = max(marks, default=(-1, -1))
+    return [{"season": e["season"], "episode": e["episode"], "title": e["title"],
+             "service": service.get((e["season"], e["episode"])),
+             "seen": (e["season"], e["episode"]) in seen
+                     or (e["season"], e["episode"]) <= upto}
+            for e in db.execute(
+                "SELECT * FROM episodes WHERE show_id = ? ORDER BY season, episode", (sid,))]
 
 
 def wake():
@@ -205,12 +247,13 @@ def log(db, show_id, season, episode, pick, link=None):
         )
 
 
-def prepare(name, text="", pick=None, path=catalog.DB):
-    """Choose what to play, without touching the TV."""
-    pick = pick or ("match" if text else "next")
+def prepare(name, text="", pick=None, path=catalog.DB, exact=None):
+    """Choose what to play, without touching the TV. exact is (season, episode)."""
+    pick = "chosen" if exact else pick or ("match" if text else "next")
     with closing(connect(path)) as db:
         show = find_show(db, name)
-        episode, link = choose(db, show, pick, text)
+        episode, link = (choose_exact(db, show, *exact) if exact
+                         else choose(db, show, pick, text))
     return {"show": show, "episode": episode, "link": link, "pick": pick}
 
 

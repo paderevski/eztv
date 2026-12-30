@@ -28,7 +28,10 @@
   #jump[hidden], #find[hidden] { display: none; }
   label { display: block; color: var(--dim); font-size: 14px; margin-bottom: 4px; }
   select { width: 100%; padding: 0 12px; font-weight: 600; background: var(--bg); }
-  #next { color: var(--dim); margin: 8px 0 12px; overflow-wrap: anywhere; }
+  #note { color: var(--dim); font-size: 14px; margin: 6px 0 12px; }
+  #pickers { display: flex; gap: 8px; margin-top: 8px; }
+  #season { flex: 0 0 122px; }
+  #episode { flex: 1; min-width: 0; text-overflow: ellipsis; }
   .row { display: flex; gap: 8px; margin-bottom: 8px; }
   .row > button { flex: 1; }
   form { display: flex; gap: 8px; }
@@ -56,20 +59,24 @@
   <section id="jump" hidden>
     <label for="show">Quick jump</label>
     <select id="show"></select>
-    <p id="next"></p>
+    <div id="pickers">
+      <select id="season" aria-label="Season"></select>
+      <select id="episode" aria-label="Episode"></select>
+    </div>
+    <p id="note"></p>
     <div class="row">
-      <button id="playNext" class="go">Play next</button>
+      <button id="playIt" class="go">Play</button>
       <button id="surprise">Surprise me</button>
     </div>
     <form id="find">
       <input id="text" placeholder="Find one, e.g. christmas" aria-label="Find an episode">
-      <button>Play</button>
+      <button>Find</button>
     </form>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let timer, on = null, seen = "", shows = [];
+let timer, on = null, seen = "", shows = [], episodes = [], touched = false;
 
 const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
   return (h ? h + ":" + p(m) : m) + ":" + p(s % 60); };
@@ -111,7 +118,7 @@ async function play(body) {
   busy(true);
   const r = await post("/api/play", body);
   say(r.message, !r.ok);
-  if (r.ok) poll(); else busy(false);
+  if (r.ok) { touched = false; poll(); } else busy(false);
 }
 
 async function poll() {
@@ -147,12 +154,51 @@ function pick() {
   const s = shows.find(s => s.id === $("show").value);
   $("jump").hidden = !s;
   if (!s) return;
-  $("next").textContent = `Next: ${s.next} (${s.service})`;
   $("find").hidden = !s.searchable;
+  loadEpisodes(s);
 }
 
-$("show").onchange = () => { localStorage.setItem("show", $("show").value); $("text").value = ""; pick(); };
-$("playNext").onclick = () => play({show: $("show").value, pick: "next"});
+async function loadEpisodes(s) {
+  let list;
+  try { list = await (await fetch("/api/episodes?show=" + encodeURIComponent(s.id))).json(); }
+  catch { return say("Can't reach the server.", true); }
+  if ($("show").value !== s.id || !Array.isArray(list)) return;  // moved on meanwhile
+  episodes = list;
+  // Stay on what someone picked; otherwise follow the next episode.
+  if (touched) fill(+$("season").value, +$("episode").value); else fill(s.season, s.episode);
+}
+
+const label = e => `${e.episode}. ${e.title}${e.seen ? " ✓" : ""}`;
+
+// Replace a menu only if it changed, so an open one isn't closed.
+function options(menu, wanted) {
+  const key = JSON.stringify(wanted);
+  if (menu.dataset.key === key) return;
+  menu.replaceChildren(...wanted.map(([text, value, off]) => Object.assign(new Option(text, value), {disabled: off})));
+  menu.dataset.key = key;
+}
+
+function fill(season, episode) {
+  const seasons = [...new Set(episodes.map(e => e.season))];
+  options($("season"), seasons.map(n => [n ? "Season " + n : "Specials", n, !episodes.some(e => e.season === n && e.service)]));
+  $("season").value = season;
+  const here = episodes.filter(e => e.season === season);
+  options($("episode"), here.map(e => [label(e), e.episode, !e.service]));
+  $("episode").value = episode ?? (here.find(e => e.service) || here[0]).episode;
+  note();
+}
+
+function note() {
+  const s = shows.find(s => s.id === $("show").value), at = [+$("season").value, +$("episode").value];
+  const e = episodes.find(e => e.season === at[0] && e.episode === at[1]);
+  $("note").textContent = [s.season === at[0] && s.episode === at[1] && "Next up", e && e.service && "on " + e.service,
+    !s.searchable && "titles may not match what plays"].filter(Boolean).join(" · ");
+}
+
+$("show").onchange = () => { localStorage.setItem("show", $("show").value); $("text").value = ""; touched = false; pick(); };
+$("season").onchange = () => { touched = true; fill(+$("season").value); };
+$("episode").onchange = () => { touched = true; note(); };
+$("playIt").onclick = () => play({show: $("show").value, season: +$("season").value, episode: +$("episode").value});
 $("surprise").onclick = () => play({show: $("show").value, pick: "random"});
 $("find").onsubmit = ev => {
   ev.preventDefault();

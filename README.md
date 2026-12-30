@@ -59,7 +59,8 @@ curl -H 'Content-Type: application/json' \
   -d '{"show": "office", "text": "christmas"}' http://localhost:8765/api/play
 ```
 
-Leave out `text` for the next episode, or send `"pick": "random"`. The reply
+Leave out `text` for the next episode, send `"pick": "random"`, or name one with
+`"season": 2, "episode": 10`, which also moves your place in the show. The reply
 comes back at once and the TV starts in the background; check `/api/status`.
 
 `GET /api/now` says what's on the TV.
