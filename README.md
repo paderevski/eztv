@@ -21,7 +21,9 @@ Needs Python 3.10 or newer. There is nothing to install.
    python3 catalog.py add tt0386676    # The Office (US)
    ```
 
-   Run the same command again to refresh a show.
+   Run the same command again to refresh a show. Broken titles and descriptions
+   are filled in from [TVmaze](https://www.tvmaze.com) (CC BY-SA);
+   `python3 catalog.py repair` does that for every saved show.
 
 ## Use
 

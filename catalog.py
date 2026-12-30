@@ -2,6 +2,7 @@
 
     python catalog.py load office.json            # from a saved API response, no request
     python catalog.py add tt0386676               # from the API, one request (also refreshes)
+    python catalog.py repair                      # fix bad titles, no API request
     python catalog.py shows
     python catalog.py search office christmas     # titles and descriptions
     python catalog.py links office 2 10           # every link for S2 E10
@@ -15,6 +16,7 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import repair
 from start import ROKU_APP, get_show
 
 DB = Path(__file__).with_name("tv.db")
@@ -164,6 +166,15 @@ def episode_links(db, show_id, season, episode, playable_only=False):
     return rows
 
 
+def fix(db, show_id):
+    show = db.execute("SELECT * FROM shows WHERE id = ?", (show_id,)).fetchone()
+    result = repair.repair(db, show)
+    if result is None:
+        print(f"{show['title']}: couldn't reach TVmaze, so run repair later")
+    elif any(result):
+        print(f"{show['title']}: fixed {result[0]} titles, {result[1]} descriptions")
+
+
 def main(args):
     with closing(connect()) as db:
         match args:
@@ -171,10 +182,15 @@ def main(args):
                 show = json.loads(Path(path).read_text())
                 save_show(db, show)
                 print("saved", show["title"])
+                fix(db, show["id"])
             case ["add", imdb_id]:
                 show = get_show(imdb_id)
                 save_show(db, show)
                 print("saved", show["title"])
+                fix(db, show["id"])
+            case ["repair"]:
+                for r in db.execute("SELECT id FROM shows ORDER BY title").fetchall():
+                    fix(db, r["id"])
             case ["shows"]:
                 for r in db.execute(
                     """SELECT s.*, count(e.episode) AS n FROM shows s
