@@ -75,7 +75,8 @@ report titles, so one is filled in only when the app launched the episode, when
 the length exactly matches one it launched before, or, as a guess, when an
 episode finishes and another follows.
 
-An episode counts as watched at 80%. Stop earlier and "next" offers it again.
+An episode counts as watched at 80%, or after 15 minutes if the app doesn't report
+a length (Prime Video sometimes doesn't). Stop earlier and "next" offers it again.
 
 ## Limits
 

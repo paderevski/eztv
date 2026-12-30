@@ -31,6 +31,7 @@ ALIASES = {
 ANY_EPISODE_ONLY = {"tt1492088", "tt0383126"}
 RECENT = "-365 days"
 FINISHED = 0.8  # an episode counts as watched from here
+FINISHED_SECONDS = 15 * 60  # or after this long, if the app gives no length
 LATER_PART = re.compile(r"\b(?:part|pt\.?)\s*(?:[2-9]|II+)\b|\([2-9]\)\s*$", re.I)
 
 SCHEMA = """
@@ -55,12 +56,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     source      TEXT,                       -- launch, length, autoplay
     pick        TEXT,
     play_id     INTEGER,                    -- row in plays
-    duration    INTEGER,                    -- ms; NULL for live TV
+    duration    INTEGER,                    -- ms; NULL if the app doesn't say
     position    INTEGER NOT NULL,           -- ms; the furthest point reached
     watched     INTEGER NOT NULL DEFAULT 0, -- seconds spent playing
     finished    INTEGER NOT NULL DEFAULT 0,
     started_at  INTEGER NOT NULL,           -- Unix time
-    last_seen   INTEGER NOT NULL
+    last_seen   INTEGER NOT NULL,
+    live        INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -68,6 +70,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 def connect(path=catalog.DB):
     db = catalog.connect(path)
     db.executescript(SCHEMA)
+    if "live" not in [c["name"] for c in db.execute("PRAGMA table_info(sessions)")]:
+        db.execute("ALTER TABLE sessions ADD COLUMN live INTEGER NOT NULL DEFAULT 0")
     return db
 
 

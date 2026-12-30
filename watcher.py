@@ -8,6 +8,9 @@ from, in order:
     autoplay  the previous episode finished and another began (a guess)
 
 Anything else is still recorded, without a title.
+
+Some apps (Prime Video, at least sometimes) don't report a length. Then a new
+episode can only be told from an ad by its position, so it takes a few minutes.
 """
 
 import threading
@@ -78,42 +81,68 @@ def following(db, session):
 
 def identify(db, prev, snap, restarted, now):
     """(source, episode, pick) for something we didn't launch."""
-    if not snap["duration"]:
+    if snap["live"]:
         return None, (None, None, None), None
-    if not restarted:
+    if snap["duration"] and not restarted:
         episode = by_length(db, snap["app_id"], snap["duration"])
         if episode:
             return "length", episode, "seen"
     if (prev and prev["finished"] and prev["show_id"] and now - prev["last_seen"] < 300
-            and prev["app_id"] == snap["app_id"] and snap["position"] < 180_000):
+            and prev["app_id"] == snap["app_id"]
+            and snap["position"] < (180_000 if snap["duration"] else SHORTEST + 60_000)):
         episode = following(db, prev)
         if episode:
             return "autoplay", episode, prev["pick"]
     return None, (None, None, None), None
 
 
+def compare(prev, duration, position):
+    """Is this still the previous session? "same", "restarted", "new" or "hold".
+
+    "hold" means it could be an ad: wait until it's too long to be one.
+    """
+    if duration and prev["duration"]:
+        if abs(duration - prev["duration"]) > 2000:
+            return "new"
+        return "restarted" if prev["finished"] and position < 60_000 else "same"
+    carries_on = position >= prev["position"] - 30_000
+    if duration:  # the length has just turned up, perhaps after an ad without one
+        early = prev["play_id"] and prev["watched"] < 300
+        return "same" if carries_on or early else "new"
+    if carries_on or (not prev["duration"] and prev["position"] < SHORTEST):
+        return "same"
+    return "hold" if position < SHORTEST else "new"
+
+
 def record(db, snap, now):
     """Update or start the session for what's on. Returns its row, or None."""
     now = int(now)
-    if snap["state"] not in ("play", "pause") or not snap["app_id"]:
-        return None
-    if not snap["duration"] and not snap["live"]:
-        return None  # still loading
     app, position = snap["app_id"], snap["position"]
-    duration = None if snap["live"] else snap["duration"]
+    if snap["state"] not in ("play", "pause") or app in (None, "native-ui"):
+        return None
+    if not (snap["duration"] or snap["live"] or position):
+        return None  # still loading
+    duration = None if snap["live"] else snap["duration"] or None
     prev = db.execute("SELECT * FROM sessions ORDER BY id DESC LIMIT 1").fetchone()
-    recent = prev and prev["app_id"] == app and now - prev["last_seen"] < SAME_GAP
+    recent = (prev and prev["app_id"] == app and now - prev["last_seen"] < SAME_GAP
+              and prev["live"] == snap["live"])
+    if not recent:
+        verdict = "new"
+    elif snap["live"]:
+        verdict = "same"
+    else:
+        verdict = compare(prev, duration, position)
 
-    if duration and duration < SHORTEST:  # an ad: keep what it interrupted alive
-        if recent:
+    if (duration and duration < SHORTEST) or (
+            verdict == "hold" and not new_launch(db, app, now)):
+        if recent:  # an ad: keep what it interrupted alive
             with db:
                 db.execute("UPDATE sessions SET last_seen = ? WHERE id = ?",
                            (now, prev["id"]))
         return None
 
-    same = recent and (duration == prev["duration"] if None in (duration, prev["duration"])
-                       else abs(duration - prev["duration"]) <= 2000)
-    restarted = bool(same and prev["finished"] and position < 60_000)
+    same = verdict in ("same", "restarted")
+    restarted = verdict == "restarted"
     launched = new_launch(db, app, now)
     # A session first seen moments before its launch was logged is that launch.
     adopt = (same and launched and not prev["play_id"]
@@ -126,18 +155,20 @@ def record(db, snap, now):
             watched = gap if snap["state"] == "play" and gap <= 3 * INTERVAL else 0
             db.execute(
                 """UPDATE sessions SET last_seen = ?, watched = watched + ?,
-                   position = max(position, ?) WHERE id = ?""",
-                (now, watched, position, sid))
+                   position = CASE WHEN duration IS NULL AND ? IS NOT NULL THEN ?
+                                   ELSE max(position, ?) END,
+                   duration = ifnull(duration, ?) WHERE id = ?""",
+                (now, watched, duration, position, position, duration, sid))
         else:
             source, episode, pick = (None, (None, None, None), None)
             if not launched:
                 source, episode, pick = identify(db, prev, snap, restarted, now)
             sid = db.execute(
                 """INSERT INTO sessions (app_id, app, show_id, season, episode, source,
-                   pick, duration, position, started_at, last_seen)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   pick, duration, position, started_at, last_seen, live)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (app, snap["app"], *episode, source, pick, duration, position,
-                 now, now)).lastrowid
+                 now, now, snap["live"])).lastrowid
         if launched:
             db.execute(
                 """UPDATE sessions SET show_id = ?, season = ?, episode = ?,
@@ -146,8 +177,11 @@ def record(db, snap, now):
                  launched["pick"], launched["id"], sid))
 
         row = db.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
-        if (not row["finished"] and row["duration"]
-                and row["position"] >= player.FINISHED * row["duration"]):
+        if row["duration"]:
+            done = row["position"] >= player.FINISHED * row["duration"]
+        else:
+            done = not row["live"] and row["watched"] >= player.FINISHED_SECONDS
+        if done and not row["finished"]:
             play_id = row["play_id"]
             if row["show_id"] and not play_id:  # watched without us launching it
                 play_id = log_seen(db, row)
@@ -213,8 +247,10 @@ def describe(now):
         what = what if now["sure"] else f"probably {what}"
     else:
         what = "something"
-    clock = "live" if now["live"] else (
-        f"{now['position'] / 60:.0f} of {now['duration'] / 60:.0f} min")
+    clock = f"{now['position'] / 60:.0f}"
+    if now["duration"]:
+        clock += f" of {now['duration'] / 60:.0f}"
+    clock = "live" if now["live"] else clock + " min"
     return f"{what} on {now['app']}, {clock}, {now['state']}"
 
 

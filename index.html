@@ -91,7 +91,7 @@ function draw() {
   }
   const at = Math.min(on.position + (on.state === "playing" ? (Date.now() - on.at) / 1000 : 0), on.duration || Infinity);
   $("title").textContent = on.title ? `${on.sure ? "" : "Probably "}${on.show} S${on.season} E${on.episode} ${on.title}` : `Something on ${on.app}`;
-  $("where").textContent = [on.title && on.app, on.live ? "Live" : `${clock(at)} of ${clock(on.duration)}`, on.state === "paused" && "Paused"].filter(Boolean).join(" · ");
+  $("where").textContent = [on.title && on.app, on.live ? "Live" : clock(at) + (on.duration ? ` of ${clock(on.duration)}` : ""), on.state === "paused" && "Paused"].filter(Boolean).join(" · ");
   $("bar").hidden = on.live || !on.duration;
   if (on.duration) $("bar").value = at / on.duration;
 }
