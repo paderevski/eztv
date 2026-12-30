@@ -339,7 +339,7 @@ def prepare(name, text="", pick=None, path=catalog.DB, exact=None):
 def describe(choice):
     e = choice["episode"]
     return (f"{choice['show']['title']} S{e['season']} E{e['episode']} "
-            f"{e['title']} ({choice['link']['service']})")
+            f"{e['title']} on {catalog.NAMES[choice['link']['service']]}")
 
 
 def start_choice(choice, path=catalog.DB):

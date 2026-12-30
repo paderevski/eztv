@@ -26,6 +26,12 @@ DB = Path(__file__).with_name("tv.db")
 # show doesn't hop between them. Anything not listed comes after these.
 PREFERRED = ["paramount", "peacock", "netflix", "hulu", "disney", "hbo", "prime", "apple",
              "tubi", "roku", "plutotv", "xumoplay", "pbs"]
+# For messages. The page has its own list, SERVICES in index.html.
+NAMES = {"paramount": "Paramount+", "peacock": "Peacock", "netflix": "Netflix", "hulu": "Hulu",
+         "disney": "Disney+", "hbo": "HBO Max", "prime": "Prime Video", "apple": "Apple TV",
+         "tubi": "Tubi", "roku": "The Roku Channel", "plutotv": "Pluto TV",
+         "xumoplay": "Xumo Play", "pbs": "PBS", "discovery": "Discovery+",
+         "britbox": "BritBox", "curiosity": "CuriosityStream"}
 # Channels you can subscribe to inside Prime Video, played in its app.
 ADDONS = ["prime:hbomaxus", "prime:cbsaacf", "prime:peacockus", "prime:discoveryplus",
           "prime:amcplus", "prime:epix", "prime:cinemax", "prime:foxonebroadcastus"]
