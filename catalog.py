@@ -24,7 +24,9 @@ DB = Path(__file__).with_name("tv.db")
 # Best first. The second line is free services with ads, in a fixed order so a
 # show doesn't hop between them. Anything not listed comes after these.
 PREFERRED = ["paramount", "peacock", "netflix", "hulu", "disney", "hbo", "prime", "apple",
-             "tubi", "roku", "plutotv", "xumoplay"]
+             "tubi", "roku", "plutotv", "xumoplay", "pbs"]
+# What you have, until you change it on the page (Find > Your services).
+MY_SERVICES = [s for s in PREFERRED if s != "hbo"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS shows (
@@ -33,7 +35,12 @@ CREATE TABLE IF NOT EXISTS shows (
     title       TEXT NOT NULL,
     first_year  INTEGER,
     overview    TEXT,
-    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    favorite    INTEGER NOT NULL DEFAULT 1  -- in the page's menu
+);
+CREATE TABLE IF NOT EXISTS settings (
+    name        TEXT PRIMARY KEY,
+    value       TEXT NOT NULL               -- JSON
 );
 CREATE TABLE IF NOT EXISTS episodes (
     show_id     TEXT NOT NULL REFERENCES shows(id),
@@ -67,7 +74,34 @@ def connect(path=DB):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     db.executescript(SCHEMA)
+    if "favorite" not in [c["name"] for c in db.execute("PRAGMA table_info(shows)")]:
+        try:
+            db.execute("ALTER TABLE shows ADD COLUMN favorite INTEGER NOT NULL DEFAULT 1")
+        except sqlite3.OperationalError as error:
+            if "duplicate column" not in str(error):  # another thread got there first
+                raise
     return db
+
+
+def setting(db, name, default=None):
+    row = db.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
+    return json.loads(row["value"]) if row else default
+
+
+def save_setting(db, name, value):
+    with db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, json.dumps(value)))
+
+
+def my_services(db):
+    return setting(db, "services", MY_SERVICES)
+
+
+def set_favorite(db, imdb_id, on):
+    with db:
+        if not db.execute("UPDATE shows SET favorite = ? WHERE imdb_id = ?",
+                          (int(on), imdb_id)).rowcount:
+            raise LookupError("that show isn't saved")
 
 
 def season_number(season, index):
@@ -94,21 +128,25 @@ def link_rank(option):
     return int(match.group(1)) if match else 0
 
 
-def save_show(db, show):
-    """Insert a show, or replace its episodes and links if already saved."""
+def save_show(db, show, favorite=True):
+    """Insert a show, or replace its episodes and links if already saved.
+
+    favorite puts it in the menu; False leaves a saved show where it is.
+    """
     if not any(s.get("episodes") for s in show.get("seasons", [])):
         raise ValueError(f"no episodes in the data for {show.get('title')!r}")
     sid = show["id"]
     with db:  # one transaction: a failure leaves the old copy intact
         db.execute(
-            """INSERT INTO shows (id, imdb_id, title, first_year, overview)
-               VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO shows (id, imdb_id, title, first_year, overview, favorite)
+               VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT(id) DO UPDATE SET
                    imdb_id = excluded.imdb_id, title = excluded.title,
                    first_year = excluded.first_year, overview = excluded.overview,
+                   favorite = max(favorite, excluded.favorite),
                    updated_at = CURRENT_TIMESTAMP""",
             (sid, show.get("imdbId"), show["title"], show.get("firstAirYear"),
-             show.get("overview")),
+             show.get("overview"), int(favorite)),
         )
         db.execute("DELETE FROM episodes WHERE show_id = ?", (sid,))
         for index, season in enumerate(show["seasons"], 1):
@@ -158,9 +196,10 @@ def episode_links(db, show_id, season, episode, playable_only=False):
         "ORDER BY position",
         (show_id, season, episode),
     ).fetchall()
-    if playable_only:  # included with a service on the Roku, so never a purchase
+    if playable_only:  # included with one of your services, so never a purchase
+        mine = my_services(db)
         rows = [r for r in rows
-                if r["type"] in ("subscription", "free") and r["service"] in ROKU_APP]
+                if r["type"] in ("subscription", "free") and r["service"] in ROKU_APP and r["service"] in mine]
         rows.sort(key=lambda r: PREFERRED.index(r["service"])
                   if r["service"] in PREFERRED else len(PREFERRED))
     return rows

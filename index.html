@@ -58,7 +58,15 @@
 
   /* Pick something to play */
   #jump { padding: 8px; border-radius: 24px; background: var(--panel); }
-  #show { width: 100%; font-size: 20px; font-weight: 700; background-color: transparent; }
+  #head { display: flex; gap: 4px; }
+  #head button { flex: none; width: 52px; padding: 0; background: none; color: var(--mark); }
+  #head button:active { background: var(--press); }
+  #head.empty button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; font-weight: 700; }
+  #head.empty svg { margin: 0; }
+  #head:not(.empty) button span { display: none; }
+  #add { width: 100%; min-height: 50px; margin-top: 8px; border-radius: 16px; font-weight: 600; background: none; color: var(--mark); box-shadow: inset 0 0 0 2px var(--mark); }
+  #add:active { background: var(--press); }
+  #show { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; background-color: transparent; }
   #line { display: flex; align-items: center; padding-left: 14px; color: var(--dim); }
   #number { flex: 1; }
   #line button { padding: 0 12px; font-weight: 600; background: none; color: var(--mark); }
@@ -93,6 +101,32 @@
   #list .seen { color: var(--mark); font-size: 14px; }
   #list .about { grid-column: 2 / -1; }
   #none { padding: 0 12px; color: var(--dim); }
+
+  /* Find something new */
+  #finder { display: flex; gap: 8px; padding: 12px 16px; }
+  #finder input { flex: 1; min-width: 0; padding: 0 14px; }
+  #finder input::placeholder { color: var(--dim); opacity: 1; }
+  #finder .go { background: var(--go); color: var(--go-ink); font-weight: 700; }
+  #finder [type=button] { padding: 0 8px; font-weight: 600; background: none; color: var(--mark); }
+  #findNote:not(:empty) { padding: 0 20px 8px; color: var(--dim); }
+  #findNote.error { color: var(--bad); }
+  #found, #setup { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 32px; }
+  #found button { display: grid; grid-template-columns: 64px 1fr; gap: 14px; align-items: start; width: 100%; padding: 10px 12px; border-radius: 18px; text-align: left; background: none; }
+  #found button:active { background: var(--press); }
+  #found button:focus-visible { outline-offset: -3px; }
+  #found .poster { width: 64px; height: 96px; border-radius: 10px; object-fit: cover; background: var(--panel); }
+  #found b, #found .on, #found .about { display: block; }
+  #found b { font-weight: 600; overflow-wrap: anywhere; }
+  #found .on { font-size: 14px; color: var(--mark); }
+  #found button:disabled .on { color: var(--dim); }
+  #found .about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; }
+  #setup h2 { margin: 16px 12px 4px; font-size: 20px; }
+  #setup p { margin: 4px 12px; }
+  #setup .item { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 12px; }
+  #setup .item button { flex: none; background: none; font-weight: 600; color: var(--mark); }
+  #setup .item button:active { background: var(--press); }
+  #setup label { cursor: pointer; }
+  #setup input { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0 14px; accent-color: var(--go); }
 
   /* Places to go back to */
   #recent { height: fit-content; max-height: 85dvh; max-width: 460px; margin: auto auto 0; border-radius: 24px 24px 0 0; background: var(--panel); }
@@ -144,14 +178,20 @@
       <button data-key="VolumeUp" aria-label="Volume up" title="Volume up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 12h6M18.5 9v6"/></svg></button>
     </div>
   </div>
-  <section id="jump" aria-label="Pick something to play" hidden>
-    <select id="show" aria-label="Show"></select>
+  <section id="jump" aria-label="Pick something to play">
+    <div id="head" class="empty">
+      <select id="show" aria-label="Show" hidden></select>
+      <button id="find" aria-haspopup="dialog" aria-label="Find a show" title="Find a show"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L20 20"/></svg><span>Find a show</span></button>
+    </div>
+    <div id="chosen" hidden>
     <div id="line"><span id="number"></span><button id="back" aria-haspopup="dialog">Recent</button><button id="browse" aria-haspopup="dialog">Browse</button></div>
     <button id="pick" aria-haspopup="dialog"><span id="what"></span><span id="about"></span><span id="note" class="note"></span></button>
     <div class="row">
       <button id="playIt" class="go">Play</button>
       <button id="surprise">Surprise me</button>
       <button id="setPlace" hidden>Set as my place</button>
+    </div>
+    <button id="add" hidden>Add to my shows</button>
     </div>
   </section>
 </main>
@@ -163,6 +203,16 @@
   </div>
   <div id="list"></div>
 </dialog>
+<dialog id="findShow" aria-label="Find a show">
+  <form id="finder">
+    <input id="query" type="search" placeholder="Title of a show" aria-label="Title of a show" autocomplete="off" enterkeyhint="search" maxlength="100">
+    <button class="go">Search</button>
+    <button type="button" id="closeFind">Close</button>
+  </form>
+  <div id="findNote" role="status"></div>
+  <div id="found" hidden></div>
+  <div id="setup"></div>
+</dialog>
 <dialog id="recent" aria-labelledby="recentTitle">
   <header><h2 id="recentTitle">Go back to</h2><button id="closeRecent">Close</button></header>
   <div id="places"></div>
@@ -170,6 +220,8 @@
 <script>
 const $ = id => document.getElementById(id);
 let timer, on = null, seen = "", shows = [], episodes = [], sel = {}, touched = false;
+// A show being tried out: in the menu for now, but not one of yours.
+let trying = localStorage.getItem("trying") === localStorage.getItem("show") ? localStorage.getItem("trying") : null;
 
 const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, "0");
   return (h ? h + ":" + p(m) : m) + ":" + p(s % 60); };
@@ -231,13 +283,15 @@ async function poll() {
   }
 }
 
-async function load() {
-  try { shows = await (await fetch("/api/shows")).json(); }
+async function load(want) {
+  try { shows = await (await fetch("/api/shows" + (trying ? "?also=" + encodeURIComponent(trying) : ""))).json(); }
   catch { return say("Can't reach the server.", true); }
-  const list = $("show"), ids = shows.map(s => s.id).join();
-  if (list.dataset.ids !== ids) {  // leave an open menu alone unless shows changed
-    const want = list.value || localStorage.getItem("show");
-    list.replaceChildren(...shows.map(s => new Option(s.title, s.id)));
+  const list = $("show"), ids = shows.map(s => s.id + s.favorite).join();
+  if (want || list.dataset.ids !== ids) {  // leave an open menu alone unless shows changed
+    want ||= list.value || localStorage.getItem("show");
+    const option = s => new Option(s.title, s.id), extra = shows.filter(s => !s.favorite).map(option);
+    list.replaceChildren(...shows.filter(s => s.favorite).map(option));
+    if (extra.length) list.append(el("optgroup", {label: "Not in your shows"}, ...extra));
     if (shows.some(s => s.id === want)) list.value = want;
     list.dataset.ids = ids;
   }
@@ -246,9 +300,11 @@ async function load() {
 
 // Show the selected show's details.
 function pick() {
-  const s = shows.find(s => s.id === $("show").value);
-  $("jump").hidden = !s;
+  const s = current();
+  $("chosen").hidden = $("show").hidden = !s;
+  $("head").className = s ? "" : "empty";
   if (!s) return;
+  $("add").hidden = s.favorite;
   loadEpisodes(s);
 }
 
@@ -279,7 +335,7 @@ function card() {
 }
 
 const SERVICES = {netflix: "Netflix", hulu: "Hulu", peacock: "Peacock", paramount: "Paramount+", prime: "Prime Video", disney: "Disney+", hbo: "HBO Max", apple: "Apple TV",
-  roku: "The Roku Channel", tubi: "Tubi", plutotv: "Pluto TV", pbs: "PBS", xumoplay: "Xumo Play", plex: "Plex", hoopla: "Hoopla"};
+  roku: "The Roku Channel", tubi: "Tubi", plutotv: "Pluto TV", pbs: "PBS", xumoplay: "Xumo Play", plex: "Plex", hoopla: "Hoopla", discovery: "Discovery+", britbox: "BritBox", curiosity: "CuriosityStream"};
 function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
 const seasonName = n => n ? "Season " + n : "Specials";
 
@@ -366,6 +422,91 @@ async function setPlace(e) {
   if (!r.ok) return say(r.message, true);
   say(""); touched = false; load();
 }
+
+// Find a show. Before a search it lists your shows and services, to change them.
+let asked = 0;
+function tell(text, error) { $("findNote").textContent = text; $("findNote").className = error ? "error" : ""; }
+function openFind() {
+  $("query").value = ""; $("found").hidden = true; $("setup").hidden = false; tell("");
+  $("findShow").showModal();
+  $("query").focus();
+  showSetup();
+}
+async function showSetup() {
+  let s;
+  try { s = await (await fetch("/api/setup")).json(); }
+  catch { return tell("Can't reach the server.", true); }
+  const top = $("setup").scrollTop, q = s.quota;
+  $("setup").replaceChildren(
+    el("h2", {textContent: "Your shows"}),
+    ...(s.shows.length ? s.shows.map(w => el("div", {className: "item"}, el("span", {textContent: w.title}),
+      el("button", {textContent: "Remove", ariaLabel: "Remove " + w.title, onclick: () => remove(w)}))) : [el("p", {className: "note", textContent: "None yet. Search for one above."})]),
+    el("h2", {textContent: "Your services"}),
+    el("p", {className: "note", textContent: "Only these are used to play things."}),
+    ...s.services.map(v => {
+      const box = el("input", {type: "checkbox", checked: v.on, onchange: async () => {
+        const r = await post("/api/service", {service: v.id, on: box.checked});
+        if (!r.ok) box.checked = !box.checked;
+        tell(r.ok ? "" : r.message, !r.ok); load();
+      }});
+      return el("label", {className: "item"}, el("span", {textContent: SERVICES[v.id] || v.id}), box);
+    }),
+    ...(q ? [el("p", {className: "note", textContent: `${q.used.toLocaleString()} of ${q.limit.toLocaleString()} lookups used this month, as of the last search.`})] : []));
+  $("setup").scrollTop = top;
+}
+async function remove(w) {
+  const r = await post("/api/favorite", {show: w.id, on: false});
+  tell(r.ok ? `Removed ${w.title}. Your place in it is kept.` : r.message, !r.ok);
+  if (r.ok && $("show").value === w.id) tryOut(w.id);  // so it can be put straight back
+  showSetup(); load();
+}
+function tryOut(id) { trying = id; localStorage.setItem("trying", id); }
+
+$("finder").onsubmit = async ev => {
+  ev.preventDefault();
+  const text = $("query").value.trim(), mine = ++asked;
+  if (!text) return;
+  $("query").blur();  // put the phone's keyboard away
+  tell("Searching…");
+  const r = await post("/api/search", {text});
+  if (mine !== asked || $("query").value.trim() !== text) return;  // moved on meanwhile
+  if (!r.ok) return tell(r.message, true);
+  tell(r.results.length ? "" : "No shows match that title.");
+  $("setup").hidden = true; $("found").hidden = false;
+  $("found").replaceChildren(...r.results.map(w => el("button", {disabled: !w.service, onclick: () => openShow(w)},
+    w.poster ? el("img", {className: "poster", src: w.poster, alt: "", loading: "lazy", referrerPolicy: "no-referrer"}) : el("span", {className: "poster"}),
+    el("span", {}, el("b", {textContent: w.title + (w.year ? ` (${w.year})` : "")}),
+      el("span", {className: "on", textContent: (w.service ? SERVICES[w.service] || w.service : "Not on your services") + (w.favorite ? ". In your shows" : "")}),
+      el("span", {className: "note about", textContent: w.overview})))));
+  $("found").scrollTop = 0;
+};
+$("query").oninput = () => {  // cleared: back to your shows and services
+  if ($("query").value) return;
+  asked++; tell(""); $("found").hidden = true; $("setup").hidden = false; showSetup();
+};
+async function openShow(w) {
+  const mine = ++asked;
+  tell(`Getting the episodes of ${w.title}…`);
+  $("found").inert = true;
+  const r = await post("/api/open", {show: w.id});
+  $("found").inert = false;
+  if (mine !== asked) return;  // closed, or searched again
+  if (!r.ok) return tell(r.message, true);
+  if (!w.favorite) tryOut(w.id);
+  localStorage.setItem("show", w.id);
+  touched = false; say("");
+  $("findShow").close();
+  load(w.id);
+}
+$("find").onclick = openFind;
+$("closeFind").onclick = () => $("findShow").close();
+$("findShow").onclose = () => asked++;
+$("add").onclick = async () => {
+  const r = await post("/api/favorite", {show: $("show").value, on: true});
+  say(r.ok ? "" : r.message, !r.ok);
+  load();
+};
+
 $("back").onclick = openRecent;
 $("closeRecent").onclick = () => $("recent").close();
 $("recent").onclick = ev => { if (ev.target === $("recent")) $("recent").close(); };  // tapped outside

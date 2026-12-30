@@ -2,7 +2,8 @@
 
     python server.py            # then open http://<this computer>:8765
 
-    GET  /api/shows
+    GET  /api/shows                                           those in the menu
+    GET  /api/setup                                           shows, services, quota
     GET  /api/episodes?show=tt0386676
     GET  /api/recent?show=tt0386676                           places to go back to
     GET  /api/status                                          the last launch
@@ -12,6 +13,10 @@
                      {"show": "office", "season": 2, "episode": 10}
     POST /api/place  {"show": "office", "season": 2, "episode": 10}   play it next
     POST /api/key    {"key": "Select"}
+    POST /api/search   {"text": "fargo"}                      find new shows
+    POST /api/open     {"show": "tt2802850"}                  save its episodes
+    POST /api/favorite {"show": "tt2802850", "on": true}      in the menu or not
+    POST /api/service  {"service": "hbo", "on": true}         yours or not
 
 Anyone on the home network can use it. Don't expose it to the internet.
 """
@@ -24,6 +29,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import catalog
+import finder
 import player
 import start
 import watcher
@@ -34,6 +41,7 @@ KEYS = {"Up", "Down", "Left", "Right", "Select", "Back", "Home", "Play",
         "InstantReplay", "VolumeUp", "VolumeDown", "PowerOff"}
 
 launching = threading.Lock()  # one launch at a time
+changing = threading.Lock()  # one change of services at a time
 status = {"state": "idle", "message": ""}
 
 
@@ -42,10 +50,12 @@ def set_status(state, message):
     status = {"state": state, "message": message}
 
 
-def list_shows():
+def list_shows(also=None):
+    """The shows in the menu, plus one that isn't, if asked."""
     with closing(player.connect()) as db:
         shows = []
-        for show in db.execute("SELECT * FROM shows").fetchall():
+        for show in db.execute(
+                "SELECT * FROM shows WHERE favorite OR imdb_id = ?", (also,)).fetchall():
             try:
                 e, link = player.choose(db, show, "next")
             except LookupError:
@@ -55,7 +65,7 @@ def list_shows():
                 "searchable": show["imdb_id"] not in player.ANY_EPISODE_ONLY,
                 "season": e["season"], "episode": e["episode"],
                 "next": f"S{e['season']} E{e['episode']} {e['title']}",
-                "service": link["service"],
+                "service": link["service"], "favorite": bool(show["favorite"]),
             })
     return sorted(shows, key=lambda s: s["title"].removeprefix("The "))
 
@@ -68,6 +78,20 @@ def list_episodes(name):
 def list_recent(name):
     with closing(player.connect()) as db:
         return player.recent(db, player.find_show(db, name))
+
+
+def setup():
+    with closing(player.connect()) as db:
+        mine = catalog.my_services(db)
+        names = sorted(start.ROKU_APP, key=lambda s: catalog.PREFERRED.index(s)
+                       if s in catalog.PREFERRED else len(catalog.PREFERRED))
+        return {
+            "shows": [dict(r) for r in db.execute(
+                "SELECT imdb_id AS id, title, first_year AS year FROM shows "
+                "WHERE favorite ORDER BY CASE WHEN title LIKE 'The %' "
+                "THEN substr(title, 5) ELSE title END")],
+            "services": [{"id": s, "on": s in mine} for s in names],
+            "quota": catalog.setting(db, "quota")}
 
 
 def run(choice, label):
@@ -134,6 +158,54 @@ def request_key(body):
     return 200, {"ok": True, "message": name}
 
 
+def request_search(body):
+    text = body.get("text")
+    if not isinstance(text, str) or not 2 <= len(text.strip()) <= 100:
+        return 400, {"ok": False, "message": "Type at least two letters of a title."}
+    try:
+        with closing(player.connect()) as db:
+            return 200, {"ok": True, "results": finder.search(db, text)}
+    except finder.FindError as error:
+        return 502, {"ok": False, "message": str(error)}
+
+
+def request_open(body):
+    show = body.get("show")
+    if not isinstance(show, str):
+        return 400, {"ok": False, "message": "Which show?"}
+    try:
+        with closing(player.connect()) as db:
+            finder.load(db, show)
+            player.choose(db, player.find_show(db, show), "next")  # is there anything to play?
+    except finder.FindError as error:
+        return 502, {"ok": False, "message": str(error)}
+    except LookupError:
+        return 404, {"ok": False, "message": "None of its episodes are on your services."}
+    return 200, {"ok": True, "message": "Ready"}
+
+
+def request_favorite(body):
+    show, on = body.get("show"), body.get("on")
+    if not isinstance(show, str) or type(on) is not bool:
+        return 400, {"ok": False, "message": "Send a show, and on as true or false."}
+    try:
+        with closing(player.connect()) as db:
+            catalog.set_favorite(db, show, on)
+    except LookupError as error:
+        return 404, {"ok": False, "message": str(error)}
+    return 200, {"ok": True, "message": "Added" if on else "Removed"}
+
+
+def request_service(body):
+    name, on = body.get("service"), body.get("on")
+    if not isinstance(name, str) or name not in start.ROKU_APP or type(on) is not bool:
+        return 400, {"ok": False, "message": "Unknown service."}
+    with changing, closing(player.connect()) as db:
+        mine = [s for s in catalog.my_services(db) if s != name]
+        catalog.save_setting(db, "services", mine + [name] if on else mine)
+    return 200, {"ok": True, "message": name}
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, body, kind="application/json"):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -154,8 +226,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(404, {"ok": False, "message": str(error)})
         elif self.path == "/":
             self.reply(200, PAGE.read_bytes(), "text/html")
-        elif self.path == "/api/shows":
-            self.reply(200, list_shows())
+        elif url.path == "/api/shows":
+            self.reply(200, list_shows(parse_qs(url.query).get("also", [None])[0]))
+        elif self.path == "/api/setup":
+            self.reply(200, setup())
         elif self.path == "/api/status":
             self.reply(200, status)
         elif self.path == "/api/now":
@@ -165,7 +239,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         action = {"/api/play": request_play, "/api/place": request_place,
-                  "/api/key": request_key}.get(self.path)
+                  "/api/key": request_key, "/api/search": request_search,
+                  "/api/open": request_open, "/api/favorite": request_favorite,
+                  "/api/service": request_service}.get(self.path)
         if not action:
             return self.reply(404, {"ok": False, "message": "Not found."})
         # Requiring JSON stops other websites from posting here via your browser.

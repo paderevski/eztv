@@ -82,7 +82,10 @@ def words(text):
 
 
 def find_show(db, name):
-    """Match by IMDb ID, alias or title words; among several, the one watched last."""
+    """Match by IMDb ID, alias or title words.
+
+    Among several, one in the menu wins, then the one watched last.
+    """
     query = words(name)
     imdb_id = name if re.fullmatch(r"tt\d+", name) else ALIASES.get(" ".join(query))
     shows = db.execute(
@@ -96,7 +99,7 @@ def find_show(db, name):
                  if query and all(w in " ".join(words(s["title"])) for w in query)]
     if not found:
         raise LookupError(f"no saved show matches {name!r}")
-    return min(found, key=lambda s: (-(s["last"] or 0), len(s["title"])))
+    return min(found, key=lambda s: (-s["favorite"], -(s["last"] or 0), len(s["title"])))
 
 
 def playable(db, show_id, episodes):
@@ -185,12 +188,13 @@ def episode_list(db, show):
     """Every episode, with the service that would play it and whether it's been seen."""
     sid = show["id"]
     rank = {name: n for n, name in enumerate(catalog.PREFERRED)}
+    mine = catalog.my_services(db)
     service = {}
     for l in db.execute(
         "SELECT * FROM links WHERE show_id = ? AND type IN ('subscription', 'free') "
         "ORDER BY season, episode, position", (sid,)):
         key = l["season"], l["episode"]
-        if l["service"] in start.ROKU_APP and (
+        if l["service"] in start.ROKU_APP and l["service"] in mine and (
                 key not in service
                 or rank.get(l["service"], 99) < rank.get(service[key], 99)):
             service[key] = l["service"]

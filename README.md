@@ -15,7 +15,11 @@ Needs Python 3.10 or newer. There is nothing to install.
    Control by mobile apps to Enabled. Reserve its IP address in your router.
 2. Get a free Movie of the Night API key (1,000 requests a month).
 3. Copy `config.example.json` to `config.json`, then fill in both values.
-4. Add shows by IMDb ID. Each one costs one API request:
+4. Run `python3 server.py`, open the page, and press the magnifying glass to
+   search for shows and add them. The same screen lists your streaming services:
+   tick the ones you have. Each search and each new show costs one API request.
+
+   Or add shows from the command line by IMDb ID:
 
    ```bash
    python3 catalog.py add tt0386676    # The Office (US)
@@ -108,6 +112,12 @@ comes back at once and the TV starts in the background; check `/api/status`.
 `GET /api/recent?show=office` lists the last few places you were in a show, and
 `POST /api/place` with a show, season and episode makes that episode the next one
 without playing it. On the page these are "Recent" and "Set as my place".
+
+To find new shows, `POST /api/search` with `{"text": "fargo"}`, then
+`POST /api/open` with `{"show": "tt2802850"}` to save the episodes, which can then
+be played. `POST /api/favorite` with `"on": true` or `false` puts a show in the
+page's menu or takes it out; its history is kept either way. Searches are saved for
+a week. `GET /api/setup` lists your shows and services and the API requests used.
 
 There is no password. Keep it on your home network.
 

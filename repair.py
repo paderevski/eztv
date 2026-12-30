@@ -1,7 +1,7 @@
 """Fix broken titles and descriptions in the catalog, using TVmaze (tvmaze.com).
 
 Movie of the Night sometimes gives an episode another season's title, a
-placeholder like "Episode 26", or one description for a whole show. Only those
+placeholder like "Episode 26" or the show's name, or one description for a whole show. Only those
 are touched: where the two sources merely disagree on order, ours has matched
 what plays.
 """
@@ -61,9 +61,12 @@ def repair(db, show, source=None):
         "SELECT * FROM episodes WHERE show_id = ? ORDER BY season, episode",
         (show["id"],)).fetchall()
 
+    titled = Counter(plain(e["title"]) for e in episodes)  # some repeat the show's name
+
     def wrong_title(e):
         match = NUMBERED.match(e["title"])
-        return (match and int(match.group(1)) != e["season"]) or PLACEHOLDER.match(e["title"])
+        return ((match and int(match.group(1)) != e["season"]) or PLACEHOLDER.match(e["title"])
+                or titled[plain(e["title"])] > 2)
 
     # Two-parters share a description; more than that and it's a generic one.
     uses = Counter(e["overview"] for e in episodes if not wrong_title(e))
