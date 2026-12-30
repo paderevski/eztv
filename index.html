@@ -3,74 +3,133 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#e8e9f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17182b" media="(prefers-color-scheme: dark)">
 <title>TV</title>
 <style>
-  :root { color-scheme: light dark; --bg: light-dark(#f4f3ef, #16181b); --card: light-dark(#fff, #212429);
-    --ink: light-dark(#1d1f22, #ecebe7); --dim: light-dark(#5d6168, #a2a7af); --line: light-dark(#d9d7d0, #363a41);
-    --go: light-dark(#1f6b4f, #7fd1ae); --go-ink: light-dark(#fff, #10241c); --bad: light-dark(#a3341f, #f0957f); }
+  :root { color-scheme: light dark; --bg: light-dark(#e8e9f4, #17182b); --panel: light-dark(#fff, #25274a); --key: light-dark(#fff, #2e3159);
+    --press: light-dark(#cdd0ea, #474b85); --ink: light-dark(#1c1d38, #f1f1fb); --dim: light-dark(#575a7d, #abadcf); --line: light-dark(#cfd1e6, #3b3e6b);
+    --go: #ffc163; --go-ink: #2a1a00; --mark: light-dark(#965000, #ffc163); --bad: light-dark(#b0243f, #ff9dab); }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, sans-serif; }
-  main { max-width: 640px; margin: 0 auto; padding: 0 16px 32px; }
-  #top { position: sticky; top: 0; background: var(--bg); padding: 16px 0 12px; }
-  #status:not(:empty) { margin-bottom: 8px; }
-  #title { font-weight: 600; overflow-wrap: anywhere; }
-  #where { color: var(--dim); font-variant-numeric: tabular-nums; }
-  progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: var(--go); }
-  progress[hidden] { display: none; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 ui-rounded, "SF Pro Rounded", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+  main { max-width: 460px; margin: 0 auto; padding: 0 16px 24px; }
+  [hidden] { display: none !important; }
+  button, input, select { font: inherit; color: inherit; min-height: 44px; border: 0; border-radius: 14px; background: var(--key); }
+  button { padding: 0 14px; cursor: pointer; touch-action: manipulation; transition: background-color .25s; }
+  button:active { background: var(--press); transition: none; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--mark); outline-offset: 2px; }
+  svg { display: block; width: 24px; height: 24px; margin: auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .note { color: var(--dim); font-size: 14px; }
+  select { appearance: none; padding: 0 40px 0 14px; font-weight: 600; text-overflow: ellipsis; background: var(--key) no-repeat right 14px center / 14px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%237f83b5' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5l5 5 5-5'/%3E%3C/svg%3E"); }
+
+  /* What's on */
+  #top { position: sticky; top: 0; z-index: 1; display: flex; gap: 12px; padding: 16px 0 12px; background: var(--bg); }
+  #now { flex: 1; min-width: 0; }
+  #status:not(:empty) { margin-bottom: 4px; color: var(--mark); }
   #status.error { color: var(--bad); }
-  button, input, select { font: inherit; color: inherit; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
-  button { padding: 0 14px; cursor: pointer; }
-  button:active { opacity: .6; }
-  button:disabled { opacity: .45; cursor: default; }
-  :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
-  .go { background: var(--go); color: var(--go-ink); border-color: var(--go); font-weight: 600; }
-  #jump { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-  #jump[hidden] { display: none; }
-  label { display: block; color: var(--dim); font-size: 14px; margin-bottom: 4px; }
-  select { width: 100%; padding: 0 12px; font-weight: 600; background: var(--bg); }
-  #pick { display: block; width: 100%; margin: 8px 0 12px; padding: 12px; text-align: left; background: var(--bg); }
-  #pick b { display: flex; justify-content: space-between; gap: 8px; }
-  #pick b::after { content: "Browse"; flex: none; color: var(--go); }
-  #about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 4px; font-size: 14px; }
-  .note { display: block; margin-top: 4px; color: var(--dim); font-size: 14px; }
+  #title { font-size: 22px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+  #times { display: flex; justify-content: space-between; gap: 12px; color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
+  #time { flex: none; }
+  #where { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  progress { display: block; width: 100%; height: 6px; margin: 8px 0 4px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
+  progress::-webkit-progress-bar { background: var(--line); }
+  progress::-webkit-progress-value { background: var(--mark); }
+  progress::-moz-progress-bar { background: var(--mark); }
+  #power { flex: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; color: var(--bad); }
+
+  /* The remote: a round pad with three keys each side. The pad is four quarter circles turned 45 degrees. */
+  #remote { --pad: min(100vw - 168px, 208px); display: flex; justify-content: space-between; align-items: center; padding: 8px 0 20px; }
+  .keys { display: grid; gap: 14px; }
+  .keys button { width: 60px; height: 56px; padding: 0; border-radius: 20px; }
+  #pad { position: relative; width: var(--pad); height: var(--pad); }
+  #ring { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 100%; height: 100%; rotate: 45deg; }
+  #ring button { padding: 0; border-radius: 0; }
+  #ring button:focus-visible { outline-offset: -5px; }
+  #ring svg { rotate: -45deg; }
+  #ring [data-key=Up] { border-top-left-radius: 100%; }
+  #ring [data-key=Right] { border-top-right-radius: 100%; }
+  #ring [data-key=Left] { border-bottom-left-radius: 100%; }
+  #ring [data-key=Down] { border-bottom-right-radius: 100%; }
+  #ring button:active { background: var(--go); color: var(--go-ink); }
+  #ok { position: absolute; inset: 31%; padding: 0; border-radius: 50%; font-size: 18px; font-weight: 700; box-shadow: 0 0 0 7px var(--bg); }
+  #ok:active { background: var(--go); color: var(--go-ink); }
+
+  /* Pick something to play */
+  #jump { padding: 8px; border-radius: 24px; background: var(--panel); }
+  #show { width: 100%; font-size: 20px; font-weight: 700; background-color: transparent; }
+  #pick { display: block; width: 100%; padding: 4px 14px 12px; text-align: left; background: none; }
+  #pick:active { background: var(--press); }
+  #pick span { display: block; }
+  #pick .line { display: flex; justify-content: space-between; gap: 12px; color: var(--dim); }
+  #pick .line span:last-child { color: var(--mark); font-weight: 600; }
+  #what { font-weight: 600; overflow-wrap: anywhere; }
+  #pick #about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin: 2px 0 4px; font-size: 15px; }
+  .row { display: flex; gap: 8px; }
+  .row button { flex: 1; min-height: 50px; border-radius: 16px; font-weight: 600; background: var(--bg); }
+  .row button:active { background: var(--press); }
+  .row .go { flex: 1.4; background: var(--go); color: var(--go-ink); font-weight: 700; }
+
+  /* The guide */
   dialog { width: 100%; max-width: 640px; height: 100dvh; max-height: none; margin: 0 auto; padding: 0; border: 0; background: var(--bg); color: var(--ink); }
   dialog[open] { display: flex; flex-direction: column; }
   html:has(dialog[open]) { overflow: hidden; }
-  #tools { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  #season { flex: 0 0 auto; width: auto; }
-  #list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 32px; position: relative; }
-  #list h2 { position: sticky; top: 0; margin: 0; padding: 12px 0 8px; background: var(--bg); font-size: 16px; }
-  #list button { display: block; width: 100%; margin-bottom: 8px; padding: 12px; text-align: left; }
-  #list button.on { border-color: var(--go); box-shadow: inset 0 0 0 1px var(--go); }
-  #list [hidden], #text[hidden] { display: none; }
-  #none { color: var(--dim); }
-  .row { display: flex; gap: 8px; margin-bottom: 8px; }
-  .row > button { flex: 1; }
-  input { flex: 1; min-width: 0; padding: 0 12px; }
-  #remote { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 20px; }
-  #remote button { padding: 0 4px; }
+  #tools { display: flex; gap: 8px; padding: 12px 16px; }
+  #season { flex: 0 0 auto; }
+  #text { flex: 1; min-width: 0; padding: 0 14px; }
+  #text::placeholder { color: var(--dim); opacity: 1; }
+  #close { margin-left: auto; font-weight: 600; background: none; color: var(--mark); }
+  #list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 32px; position: relative; }
+  #list h2 { position: sticky; top: 0; margin: 0; padding: 10px 12px 8px; background: var(--bg); font-size: 20px; }
+  #list button { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 8px; width: 100%; padding: 12px; border-radius: 18px; text-align: left; background: none; }
+  #list button:active { background: var(--press); }
+  #list button:focus-visible { outline-offset: -3px; }
+  #list button.on { background: var(--panel); box-shadow: inset 0 0 0 2px var(--mark); }
+  #list .number { color: var(--dim); font-variant-numeric: tabular-nums; }
+  #list b { font-weight: 600; }
+  #list .seen { color: var(--mark); font-size: 14px; }
+  #list .about { grid-column: 2 / -1; }
+  #none { padding: 0 12px; color: var(--dim); }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
 </head>
 <body>
 <main>
   <div id="top">
-    <div id="status" role="status"></div>
     <div id="now">
+      <div id="status" role="status"></div>
       <div id="title">What do you want to watch?</div>
-      <div id="where"></div>
+      <div id="ep"></div>
       <progress id="bar" max="1" value="0" aria-label="Progress" hidden></progress>
+      <div id="times"><span id="where"></span><span id="time"></span></div>
+    </div>
+    <button id="power" data-key="PowerOff" aria-label="Turn off the TV" title="Turn off the TV"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v8M7 6.5a7.5 7.5 0 1 0 10 0"/></svg></button>
+  </div>
+  <div id="remote" role="group" aria-label="Remote">
+    <div class="keys">
+      <button data-key="Back" aria-label="Back" title="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5l-6 6 6 6M4 11h10a5 5 0 0 1 5 5v2"/></svg></button>
+      <button data-key="InstantReplay" aria-label="Replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4.5"/></svg></button>
+      <button data-key="VolumeDown" aria-label="Volume down" title="Volume down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5"/></svg></button>
+    </div>
+    <div id="pad">
+      <div id="ring">
+        <button data-key="Up" aria-label="Up" title="Up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg></button>
+        <button data-key="Right" aria-label="Right" title="Right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5"/></svg></button>
+        <button data-key="Left" aria-label="Left" title="Left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5"/></svg></button>
+        <button data-key="Down" aria-label="Down" title="Down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+      </div>
+      <button id="ok" data-key="Select">OK</button>
+    </div>
+    <div class="keys">
+      <button data-key="Home" aria-label="Home" title="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7M6 9.5V20h12V9.5"/></svg></button>
+      <button data-key="Play" aria-label="Play or pause" title="Play or pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12l8-6zM16 6v12M20 6v12"/></svg></button>
+      <button data-key="VolumeUp" aria-label="Volume up" title="Volume up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 12h6M18.5 9v6"/></svg></button>
     </div>
   </div>
-  <div id="remote" aria-label="Remote">
-    <button data-key="Back">Back</button><button data-key="Up" aria-label="Up">▲</button><button data-key="Home">Home</button>
-    <button data-key="Left" aria-label="Left">◀</button><button data-key="Select">OK</button><button data-key="Right" aria-label="Right">▶</button>
-    <button data-key="InstantReplay">Replay</button><button data-key="Down" aria-label="Down">▼</button><button data-key="Play">Play/Pause</button>
-    <button data-key="VolumeDown">Vol −</button><button data-key="PowerOff">Off</button><button data-key="VolumeUp">Vol +</button>
-  </div>
-  <section id="jump" hidden>
-    <label for="show">Quick jump</label>
-    <select id="show"></select>
-    <button id="pick" aria-haspopup="dialog"><b><span id="what"></span></b><span id="about"></span><span id="note" class="note"></span></button>
+  <section id="jump" aria-label="Pick something to play" hidden>
+    <select id="show" aria-label="Show"></select>
+    <button id="pick" aria-haspopup="dialog"><span class="line"><span id="number"></span><span>Browse</span></span><span id="what"></span><span id="about"></span><span id="note" class="note"></span></button>
     <div class="row">
       <button id="playIt" class="go">Play</button>
       <button id="surprise">Surprise me</button>
@@ -97,12 +156,14 @@ function draw() {
   const active = on && (on.state === "playing" || on.state === "paused");
   if (!active) {
     $("title").textContent = on && on.state === "unreachable" ? "Can't reach the TV" : "What do you want to watch?";
-    $("where").textContent = ""; $("bar").hidden = true;
+    $("ep").textContent = $("where").textContent = $("time").textContent = ""; $("bar").hidden = true;
     return;
   }
   const at = Math.min(on.position + (on.state === "playing" ? (Date.now() - on.at) / 1000 : 0), on.duration || Infinity);
-  $("title").textContent = on.title ? `${on.sure ? "" : "Probably "}${on.show} S${on.season} E${on.episode} ${on.title}` : `Something on ${on.app}`;
-  $("where").textContent = [on.title && on.app, on.live ? "Live" : clock(at) + (on.duration ? ` of ${clock(on.duration)}` : ""), on.state === "paused" && "Paused"].filter(Boolean).join(" · ");
+  $("title").textContent = on.title ? (on.sure ? "" : "Probably ") + on.show : `Something on ${on.app}`;
+  $("ep").textContent = on.title ? `S${on.season} E${on.episode} ${on.title}` : "";
+  $("where").textContent = on.title ? on.app : "";
+  $("time").textContent = on.live ? (on.state === "paused" ? "Paused" : "Live") : (on.state === "paused" ? "Paused at " : "") + clock(at) + (on.duration ? ` of ${clock(on.duration)}` : "");
   $("bar").hidden = on.live || !on.duration;
   if (on.duration) $("bar").value = at / on.duration;
 }
@@ -185,12 +246,16 @@ const current = () => shows.find(s => s.id === $("show").value);
 function card() {
   const s = current(), e = episodes.find(e => same(e, sel));
   if (!e) return;
-  $("what").textContent = `S${e.season} E${e.episode} ${e.title}`;
+  $("number").textContent = `${seasonName(e.season)}, episode ${e.episode}`;
+  $("what").textContent = e.title;
   $("about").textContent = e.overview;
-  $("note").textContent = [same(s, e) && "Next up", e.service && "on " + e.service, e.seen && "✓ Watched",
-    !s.searchable && "titles may not match what plays"].filter(Boolean).join(" · ");
+  const next = same(s, e);
+  $("note").textContent = [e.service ? (next ? "Next up on " : "On ") + (SERVICES[e.service] || e.service) : next && "Next up", e.seen && "Watched",
+    !s.searchable && "Titles may not match what plays"].filter(Boolean).join(". ");
 }
 
+const SERVICES = {netflix: "Netflix", hulu: "Hulu", peacock: "Peacock", paramount: "Paramount+", prime: "Prime Video", disney: "Disney+", hbo: "HBO Max", apple: "Apple TV",
+  roku: "The Roku Channel", tubi: "Tubi", plutotv: "Pluto TV", pbs: "PBS", xumoplay: "Xumo Play", plex: "Plex", hoopla: "Hoopla"};
 function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
 const seasonName = n => n ? "Season " + n : "Specials";
 
@@ -205,8 +270,9 @@ function openGuide() {
       kids.push(h);
     }
     const b = el("button", {disabled: !e.service, className: same(e, sel) ? "on" : "", onclick: () => { sel = {season: e.season, episode: e.episode}; touched = true; card(); $("guide").close(); }},
-      el("b", {textContent: `${e.episode}. ${e.title}${e.seen ? " ✓" : ""}`}),
-      el("span", {className: "note", textContent: [e.overview, !e.service && "Not on your services."].filter(Boolean).join(" ")}));
+      el("span", {className: "number", textContent: e.episode}), el("b", {textContent: e.title}),
+      el("span", {className: "seen", textContent: e.seen ? "Watched" : ""}),
+      el("span", {className: "note about", textContent: [e.overview, !e.service && "Not on your services."].filter(Boolean).join(" ")}));
     b.words = (e.title + " " + e.overview).toLowerCase();
     kids.push(b);
   }
@@ -258,7 +324,7 @@ $("season").onchange = () => {
 $("show").onchange = () => { localStorage.setItem("show", $("show").value); touched = false; pick(); };
 $("playIt").onclick = () => play({show: $("show").value, ...sel});
 $("surprise").onclick = () => play({show: $("show").value, pick: "random"});
-$("remote").onclick = async ev => {
+document.querySelector("main").onclick = async ev => {
   const key = ev.target.dataset.key;
   if (!key) return;
   const r = await post("/api/key", {key});
