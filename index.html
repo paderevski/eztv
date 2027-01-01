@@ -76,8 +76,10 @@ shade(localStorage.getItem("look"));
   #looks label:has(:checked) { background: var(--soft); color: var(--mark); }
   #looks label:has(:focus-visible) { outline: 3px solid var(--mark); }
   #looks input { position: absolute; opacity: 0; min-height: 0; pointer-events: none; }
-  [data-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-  [data-hold].held { background: var(--soft); color: var(--mark); }
+  [data-hold] { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  #quieter .x, #quieter.muted .minus { display: none; }
+  #quieter.muted .x { display: inline; }
+  #quieter.muted, [data-hold].held { background: var(--soft); color: var(--mark); }
   #whoForm { display: flex; gap: 8px; padding: 8px 16px 24px; }
   #whoForm input, #whoForm button { min-height: 44px; border-radius: 12px; }
   #whoForm input { flex: 1; min-width: 0; padding: 0 14px; background: var(--bg); }
@@ -250,13 +252,13 @@ shade(localStorage.getItem("look"));
     <div class="keys">
       <button data-key="Back" aria-label="Back" title="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5l-6 6 6 6M4 11h10a5 5 0 0 1 5 5v2"/></svg></button>
       <button data-key="InstantReplay" aria-label="Replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4.5"/></svg></button>
-      <button data-key="VolumeDown" data-hold="VolumeMute" aria-label="Volume down. Hold to mute" title="Volume down. Hold to mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5"/></svg></button>
+      <button id="quieter" data-key="VolumeDown" data-hold="VolumeMute" aria-label="Volume down. Hold to mute" title="Volume down. Hold to mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="minus" d="M16 12h5"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
     </div>
     <div id="pad">
       <div id="ring">
         <button data-key="Up" aria-label="Up" title="Up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg></button>
-        <button data-key="Right" aria-label="Right" title="Right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5"/></svg></button>
-        <button data-key="Left" aria-label="Left" title="Left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5"/></svg></button>
+        <button data-key="Right" data-hold aria-label="Right" title="Right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5"/></svg></button>
+        <button data-key="Left" data-hold aria-label="Left" title="Left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5"/></svg></button>
         <button data-key="Down" aria-label="Down" title="Down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
       </div>
       <button id="ok" data-key="Select">OK</button>
@@ -347,6 +349,10 @@ function fit() {
 // Between polls, move the clock along ourselves.
 function draw() {
   drawOn();
+  const b = $("quieter"), muted = !!(on && on.muted);
+  b.classList.toggle("muted", muted);
+  b.title = muted ? "Volume down. Muted, hold to unmute" : "Volume down. Hold to mute";
+  b.setAttribute("aria-label", b.title);
   fit();
 }
 function drawOn() {
@@ -758,19 +764,42 @@ $("surprise").onclick = () => play({show: $("show").value, pick: "random"});
 async function press(key) {
   const r = await post("/api/key", {key});
   if (!r.ok) say(r.message, true);
+  else setTimeout(look, key.startsWith("Volume") ? 1000 : 2200);
+}
+// Hold a key down on the TV. Keep saying so, or the server lets go of it.
+async function hold(b) {
+  const key = b.dataset.key;
+  let r;
+  do {
+    r = await post("/api/key", {key, hold: true});
+    if (r.ok && down === b) await new Promise(done => { wake = done; setTimeout(done, 500); });
+  } while (r.ok && down === b);
+  const end = await post("/api/key", {key, hold: false});
+  if (!r.ok || !end.ok) say((r.ok ? end : r).message, true);
   else setTimeout(look, 2200);
 }
-let holding, held = false;  // some keys do something else when held
-document.querySelector("main").onclick = ev => { if (ev.target.dataset.key && !held) press(ev.target.dataset.key); };
+// Some keys can be held: data-hold names another key to press instead, or is empty to hold this one.
+// A phone can send the click well after the finger lifts, so the held button waits for it.
+let holding, forgetting, wake, down = null, held = null;
+document.querySelector("main").onclick = ev => {
+  if (!ev.target.dataset.key) return;
+  if (ev.target === held && ev.detail) held = null;  // not a keyboard's click, which has no detail
+  else press(ev.target.dataset.key);
+};
 for (const b of document.querySelectorAll("[data-hold]")) {
   b.onpointerdown = ev => {
     if (ev.button) return;
-    clearTimeout(holding); held = false;
-    holding = setTimeout(() => { held = true; b.classList.add("held"); navigator.vibrate?.(30); press(b.dataset.hold); }, 500);
+    clearTimeout(holding); clearTimeout(forgetting); held = null;
+    holding = setTimeout(() => {
+      held = down = b; b.classList.add("held"); navigator.vibrate?.(30);
+      if (b.dataset.hold) press(b.dataset.hold); else hold(b);
+    }, 500);
   };
   b.onpointerup = b.onpointercancel = b.onpointerleave = () => {
     clearTimeout(holding); b.classList.remove("held");
-    setTimeout(() => held = false);  // after the click that follows
+    if (down !== b) return;
+    down = null; wake?.();
+    forgetting = setTimeout(() => held = null, 1000);
   };
   b.oncontextmenu = ev => ev.preventDefault();
 }

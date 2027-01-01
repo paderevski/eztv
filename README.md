@@ -43,7 +43,7 @@ python3 player.py now                      # what's on the TV
 ```
 
 On an iPhone, Share > Add to Home Screen gives the page an icon and a full screen.
-Hold volume down to mute. Light or dark is in the menu under your initial.
+Hold volume down to mute. Hold left or right to fast-forward or rewind, in apps that do that. Light or dark is in the menu under your initial.
 
 Add `--dry` to a `play` command to see the choice without touching the TV.
 

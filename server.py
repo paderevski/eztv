@@ -13,6 +13,8 @@
                      {"show": "office", "season": 2, "episode": 10}
     POST /api/place  {"show": "office", "season": 2, "episode": 10}   play it next
     POST /api/key    {"key": "Select"}
+                     {"key": "Right", "hold": true}            Left or Right; repeat it
+                     {"key": "Right", "hold": false}           every half second, then let go
     POST /api/search   {"text": "fargo"}                      find new shows
     POST /api/open     {"show": "tt2802850"}                  save its episodes
                      {"show": "tt0068120", "roku": "<its loose id>"}   if it has one
@@ -55,11 +57,15 @@ MANIFEST = {"name": "eztv", "start_url": "/", "display": "standalone",
             "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png"}]}
 KEYS = {"Up", "Down", "Left", "Right", "Select", "Back", "Home", "Play",
         "InstantReplay", "VolumeUp", "VolumeDown", "VolumeMute", "PowerOff"}
+HOLDS = {"Left", "Right"}  # what holding them does is up to the app on the TV
+HOLD_LIMIT = 1.5  # seconds to go on holding without hearing from the phone again
 
 GONE = {"ok": False, "gone": True, "message": "That person was removed. Choose who you are."}
 
 launching = threading.Lock()  # one launch at a time
 changing = threading.Lock()  # one change of services at a time
+holding = threading.Lock()
+held = None  # the key being held down on the TV: key, until
 status = {"state": "idle", "message": ""}
 
 
@@ -221,12 +227,59 @@ def request_place(body, user=None):
     return 200, {"ok": True, "message": f"{catalog.code(*exact)} is next"}
 
 
+def let_go():
+    """Release the held key. Call it with the holding lock."""
+    global held
+    if held:
+        start.keyup(held["key"])
+        held = None  # only once the TV has heard
+
+
+def watch_hold(mine):
+    """Let go of a key if the phone holding it goes quiet."""
+    tries = 0
+    while tries < 5:
+        time.sleep(1 if tries else 0.1)
+        with holding:
+            if held is not mine:
+                return
+            if time.monotonic() >= mine["until"]:
+                try:
+                    let_go()
+                except OSError:
+                    tries += 1
+
+
+def hold_key(name, on):
+    global held
+    with holding:
+        if not on:
+            if held and held["key"] == name:
+                held["until"] = 0  # if this fails, watch_hold tries again
+                let_go()
+        elif held and held["key"] == name:
+            held["until"] = time.monotonic() + HOLD_LIMIT
+        else:
+            let_go()
+            held = {"key": name, "until": 0}  # if this fails, the TV may still have heard
+            threading.Thread(target=watch_hold, args=(held,), daemon=True).start()
+            start.keydown(name)
+            held["until"] = time.monotonic() + HOLD_LIMIT
+
+
 def request_key(body, user=None):
-    name = body.get("key")
+    name, hold = body.get("key"), body.get("hold")
     if not isinstance(name, str) or name not in KEYS:
         return 400, {"ok": False, "message": "Unknown key."}
+    if "hold" in body and (type(hold) is not bool or name not in HOLDS):
+        return 400, {"ok": False, "message": "Only Left and Right can be held: true or false."}
     try:
-        start.key(name)
+        if "hold" in body:
+            hold_key(name, hold)
+        else:
+            start.key(name)
+            if name.startswith("Volume"):
+                watcher.forget()
     except OSError as error:
         return 502, {"ok": False, "message": f"TV: {error}"}
     return 200, {"ok": True, "message": name}

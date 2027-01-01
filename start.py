@@ -23,6 +23,14 @@ def key(name):
     return post("/keypress/" + name)
 
 
+def keydown(name):
+    return post("/keydown/" + name)
+
+
+def keyup(name):
+    return post("/keyup/" + name)
+
+
 def apps():
     return {a.text: a.get("id") for a in ET.fromstring(get("/query/apps"))}
 

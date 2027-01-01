@@ -61,6 +61,18 @@ def snapshot():
     }
 
 
+def muted():
+    """Whether the TV's sound is muted, or None if it won't say."""
+    try:
+        said = ET.fromstring(start.get("/query/audio-device")).findtext("global/muted")
+        if said == "true":  # a TV that's off says so too
+            power = ET.fromstring(start.get("/query/device-info")).findtext("power-mode")
+            return power in (None, "PowerOn")
+    except (OSError, ET.ParseError):
+        return None
+    return False if said == "false" else None
+
+
 def new_launch(db, app_id, now):
     """The latest play we launched in this app that has no session yet."""
     row = db.execute(
@@ -258,8 +270,17 @@ def now_playing(max_age=0, path=catalog.DB):
         if time.monotonic() - _latest[0] >= max_age or not _latest[0]:
             with closing(player.connect(path)) as db:
                 result = look(db)
+            if result["state"] != "unreachable":
+                result["muted"] = muted()
             _latest = (time.monotonic(), result)
         return _latest[1]
+
+
+def forget():
+    """Ask the TV again next time, however fresh the last answer is."""
+    global _latest
+    with _lock:
+        _latest = (0.0, _latest[1])
 
 
 def describe(now):
