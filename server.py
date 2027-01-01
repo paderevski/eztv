@@ -54,7 +54,7 @@ MANIFEST = {"name": "eztv", "start_url": "/", "display": "standalone",
             "background_color": "#17182b", "theme_color": "#17182b",
             "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png"}]}
 KEYS = {"Up", "Down", "Left", "Right", "Select", "Back", "Home", "Play",
-        "InstantReplay", "VolumeUp", "VolumeDown", "PowerOff"}
+        "InstantReplay", "VolumeUp", "VolumeDown", "VolumeMute", "PowerOff"}
 
 GONE = {"ok": False, "gone": True, "message": "That person was removed. Choose who you are."}
 

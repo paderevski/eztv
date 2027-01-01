@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#e8e9f4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#17182b" media="(prefers-color-scheme: dark)">
+<script>
+// Light, dark, or (if nothing's saved) whatever the phone is. Up here so the page never flashes the other one.
+function shade(look) {
+  document.documentElement.style.colorScheme = look || "";
+  for (const m of document.querySelectorAll("meta[name=theme-color]")) m.content = {light: "#e8e9f4", dark: "#17182b"}[look || m.media.match(/light|dark/)[0]];
+}
+shade(localStorage.getItem("look"));
+</script>
 <title>TV</title>
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
@@ -63,6 +71,13 @@
   #whoMore { display: flex; flex-wrap: wrap; padding: 4px 8px 20px; }
   #whoMore button { padding: 0 12px; font-weight: 600; background: none; color: var(--mark); }
   #whoMore .danger { color: var(--bad); }
+  #looks { display: flex; margin: 0 16px 24px; padding: 3px; border: 0; border-radius: 14px; background: var(--bg); }
+  #looks label { flex: 1; display: grid; place-items: center; min-height: 40px; border-radius: 11px; font-weight: 600; color: var(--dim); cursor: pointer; }
+  #looks label:has(:checked) { background: var(--soft); color: var(--mark); }
+  #looks label:has(:focus-visible) { outline: 3px solid var(--mark); }
+  #looks input { position: absolute; opacity: 0; min-height: 0; pointer-events: none; }
+  [data-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  [data-hold].held { background: var(--soft); color: var(--mark); }
   #whoForm { display: flex; gap: 8px; padding: 8px 16px 24px; }
   #whoForm input, #whoForm button { min-height: 44px; border-radius: 12px; }
   #whoForm input { flex: 1; min-width: 0; padding: 0 14px; background: var(--bg); }
@@ -235,7 +250,7 @@
     <div class="keys">
       <button data-key="Back" aria-label="Back" title="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5l-6 6 6 6M4 11h10a5 5 0 0 1 5 5v2"/></svg></button>
       <button data-key="InstantReplay" aria-label="Replay" title="Replay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4.5"/></svg></button>
-      <button data-key="VolumeDown" aria-label="Volume down" title="Volume down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5"/></svg></button>
+      <button data-key="VolumeDown" data-hold="VolumeMute" aria-label="Volume down. Hold to mute" title="Volume down. Hold to mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 12h5"/></svg></button>
     </div>
     <div id="pad">
       <div id="ring">
@@ -298,6 +313,7 @@
   <p id="whoNote" class="note" role="status"></p>
   <div id="whoMore"></div>
   <form id="whoForm" hidden><input id="whoName" aria-label="Name" placeholder="Name" maxlength="20" autocomplete="off" autocapitalize="words" enterkeyhint="done"><button>Save</button></form>
+  <fieldset id="looks" aria-label="Light or dark"><label><input type="radio" name="look" value="">Auto</label><label><input type="radio" name="look" value="light">Light</label><label><input type="radio" name="look" value="dark">Dark</label></fieldset>
 </dialog>
 <dialog id="loose" aria-labelledby="looseTitle">
   <header><h2 id="looseTitle"></h2><button id="closeLoose">Close</button></header>
@@ -709,6 +725,8 @@ function nameForm(p) {
   };
 }
 $("me").onclick = async () => { try { people = await (await fetch("/api/users")).json(); } catch { return say("Can't reach the server.", true); } openWho(); };
+document.querySelector(`#looks [value="${localStorage.getItem("look") || ""}"]`).checked = true;
+$("looks").onchange = ev => { localStorage.setItem("look", ev.target.value); shade(ev.target.value); };  // for this phone, whoever's using it
 $("closeWho").onclick = () => $("who").close();
 $("who").onclick = ev => { if (ev.target === $("who") && me) $("who").close(); };  // tapped outside
 $("who").onclose = () => { if (!me) openWho(); };  // someone has to be chosen
@@ -737,13 +755,25 @@ $("season").onchange = () => {
 $("show").onchange = () => { note.set("show", $("show").value); touched = false; pick(); };
 $("playIt").onclick = () => play({show: $("show").value, ...sel});
 $("surprise").onclick = () => play({show: $("show").value, pick: "random"});
-document.querySelector("main").onclick = async ev => {
-  const key = ev.target.dataset.key;
-  if (!key) return;
+async function press(key) {
   const r = await post("/api/key", {key});
   if (!r.ok) say(r.message, true);
   else setTimeout(look, 2200);
-};
+}
+let holding, held = false;  // some keys do something else when held
+document.querySelector("main").onclick = ev => { if (ev.target.dataset.key && !held) press(ev.target.dataset.key); };
+for (const b of document.querySelectorAll("[data-hold]")) {
+  b.onpointerdown = ev => {
+    if (ev.button) return;
+    clearTimeout(holding); held = false;
+    holding = setTimeout(() => { held = true; b.classList.add("held"); navigator.vibrate?.(30); press(b.dataset.hold); }, 500);
+  };
+  b.onpointerup = b.onpointercancel = b.onpointerleave = () => {
+    clearTimeout(holding); b.classList.remove("held");
+    setTimeout(() => held = false);  // after the click that follows
+  };
+  b.oncontextmenu = ev => ev.preventDefault();
+}
 document.addEventListener("visibilitychange", look);
 addEventListener("resize", fit);
 setInterval(look, 5000);
