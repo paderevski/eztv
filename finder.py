@@ -142,13 +142,15 @@ def trim(item):
 
 
 def search(db, text, kind="series"):
-    """Shows matching a title: that exact title first, then ones you can play."""
+    """Shows matching a title: that exact title first, then ones you can play, and among
+    those the ones with every word."""
     query = " ".join(text.lower().split())
     db.executescript(SCHEMA)
     row = db.execute("SELECT results FROM searches WHERE query = ? AND kind = ? "
                      "AND at > datetime('now', ?)", (query, kind, KEEP_SEARCH)).fetchone()
-    results = json.loads(row["results"]) if row else None
-    if results is None or any("roku" not in r for r in results):  # or saved by an older version
+    saved = json.loads(row["results"]) if row else None
+    results = saved["shows"] if isinstance(saved, dict) else None  # an older version saved a list
+    if results is None:
         others, shows = [], []
         asking = [threading.Thread(target=lambda: others.append(tvmaze(query))),
                   threading.Thread(target=lambda: shows.append(rokuweb.search(query)))]
@@ -160,12 +162,12 @@ def search(db, text, kind="series"):
             thread.join()
         results = merge([trim(item) for item in found if item.get("imdbId")],
                         others[0] or [], query)
-        rokuweb.attach(results, shows[0] or [])
+        rokuweb.attach(results, shows[0] or [], query)
         with db:
             db.execute("DELETE FROM searches WHERE at <= datetime('now', ?)", (KEEP_SEARCH,))
             db.execute("INSERT OR REPLACE INTO searches (query, kind, results, at) "
                        "VALUES (?, ?, ?, datetime('now', ?))",
-                       (query, kind, json.dumps(results),  # half an answer keeps for a day
+                       (query, kind, json.dumps({"shows": results}),  # half an answer keeps for a day
                         "-6 days" if None in (others[0], shows[0]) else "0 days"))
     mine = catalog.my_services(db)  # now, so a change of services needs no new search
     favorites = {r["imdb_id"] for r in db.execute(
@@ -184,8 +186,10 @@ def search(db, text, kind="series"):
         # Loose shows play at random, unless a service's own page may list the episodes.
         r["random"] = bool(r["loose"]) and not (
             {*roku["offers"]} & {*mine} & {*readers.READERS} and r["id"].startswith("tt"))
-    return sorted(results, key=lambda r: (repair.plain(r["title"]) != repair.plain(query),
-                                          r["service"] is None))
+    wanted = set(repair.plain(query).split())
+    return sorted(results, key=lambda r: (
+        repair.plain(r["title"]) != repair.plain(query), r["service"] is None,
+        not wanted <= set(repair.plain(r["title"]).split())))
 
 
 def load(db, imdb_id):

@@ -74,8 +74,9 @@ def search(text):
     return shows
 
 
-def attach(results, shows):
-    """Note Roku's ID and services on the results they belong to.
+def attach(results, shows, query):
+    """Note Roku's ID and services on the results they belong to, and add the ones only
+    Roku has by that name: The Great British Baking Show is Bake Off everywhere else.
 
     Its years are unreliable, so a title goes to the best match with that title only.
     Otherwise every old show called Friends would play the famous one.
@@ -86,6 +87,18 @@ def attach(results, shows):
     for r in results:
         show = best.pop(repair.plain(r["title"]), None)
         r["roku"] = {"id": show["id"], "offers": show["offers"]} if show else None
+    have, wanted = {repair.plain(r["title"]) for r in results}, set(repair.plain(query).split())
+    extra = {}
+    for show in shows:
+        title = repair.plain(show["title"])
+        if show["offers"] and title not in have and wanted <= set(title.split()):
+            extra.setdefault(title, show)
+    results += [{
+        "id": f"roku:{show['id']}", "title": show["title"], "year": None, "overview": "",
+        "poster": None, "offers": [], "airs": "",
+        "on": [catalog.NAMES.get(s, s) for s in sorted(show["offers"], key=catalog.service_rank)],
+        "roku": {"id": show["id"], "offers": show["offers"]},
+    } for show in sorted(extra.values(), key=lambda s: len(s["title"]))[:5]]
 
 
 def links(db, roku_id):
