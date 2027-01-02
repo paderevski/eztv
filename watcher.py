@@ -252,10 +252,10 @@ def look(db, now=None):
     }
     if session and session["show_id"]:
         e = db.execute(
-            """SELECT s.title AS show, e.title FROM shows s LEFT JOIN episodes e
+            """SELECT s.imdb_id AS id, s.title AS show, e.title FROM shows s LEFT JOIN episodes e
                ON e.show_id = s.id AND e.season = ? AND e.episode = ? WHERE s.id = ?""",
             (session["season"], session["episode"], session["show_id"])).fetchone()
-        result.update(show=e["show"], season=session["season"],
+        result.update(id=e["id"], show=e["show"], season=session["season"],
                       episode=session["episode"], title=e["title"],
                       sure=session["source"] != "autoplay")
     elif session and _other and _other["session"] == session["id"]:

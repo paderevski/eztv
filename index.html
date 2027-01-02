@@ -102,9 +102,9 @@ shade(localStorage.getItem("look"));
   #ok { position: absolute; inset: 31%; padding: 0; border-radius: 50%; font-size: 18px; font-weight: 700; box-shadow: 0 0 0 7px var(--bg); }
   #ok:active { background: var(--go); color: var(--go-ink); }
 
-  /* On a tall screen, spread out toward the thumb. 720px is everything at its tallest. */
-  @media (min-height: 720px) {
-    main { --spare: clamp(0px, 100svh - 720px, 240px); }
+  /* On a tall screen, spread out toward the thumb. 684px is everything at its tallest. */
+  @media (min-height: 684px) {
+    main { --spare: clamp(0px, 100svh - 684px, 240px); }
     #remote, #jump { margin-top: calc(var(--spare) / 2); }
   }
 
@@ -120,21 +120,29 @@ shade(localStorage.getItem("look"));
   #add:active { background: var(--press); }
   #show { flex: 1; min-width: 0; font-size: 18px; background-color: transparent; }
   #head :focus-visible { outline-width: 2px; outline-offset: -5px; }
-  #line { display: flex; align-items: center; margin-top: -8px; padding-left: 14px; pointer-events: none; color: var(--dim); }
-  #number { flex: 1; font-size: 14px; }
+  /* The arrows are as tall as the description, so they're easy to hit. */
+  #step { display: flex; }
+  #step .arrow { flex: none; width: 36px; padding: 0; background: none; color: var(--mark); }
+  #step .arrow:active { background: var(--press); }
+  #number { flex: 1; min-width: 0; padding-left: 12px; white-space: nowrap; font-size: 14px; color: var(--dim); }
+  #under { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 1lh; margin: 4px 0 12px; padding: 0 14px; }
+  #note { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #home { position: relative; flex: none; min-height: 0; padding: 0; border-radius: 6px; font-size: 14px; font-weight: 600; background: none; color: var(--mark); }
+  #home::after { content: ""; position: absolute; inset: -10px -14px; }  /* easier to tap than it looks */
   #number b { margin-right: 4px; font-weight: 600; color: var(--ink); }
-  #line button { pointer-events: auto; padding: 0 12px; font-weight: 600; background: none; color: var(--mark); }
-  #line button:active { background: var(--press); }
-  #pick { display: block; width: 100%; padding: 0 14px 12px; text-align: left; background: none; }
+  #more { display: flex; align-items: center; margin-top: -8px; padding: 0 2px; pointer-events: none; }
+  #more button { pointer-events: auto; padding: 0 12px; font-weight: 600; background: none; color: var(--mark); }
+  #more button:active { background: var(--press); }
+  @media (max-width: 350px) { #more #browse { padding-left: 4px; } #more #back { padding: 0 8px 0 4px; } }
+  #pick { flex: 1; min-width: 0; padding: 0 4px; text-align: left; background: none; }
   #pick:active { background: var(--press); }
   #pick span { display: block; }
   /* Always the same height, so the buttons below stay put. Taller screens get more of the description. */
   #pick { --lines: 3; }
-  @media (min-height: 720px) { #pick { --lines: 5; } }
-  #what, #pick #note { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  @media (min-height: 684px) { #pick { --lines: 5; } }
+  #what { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #what { font-weight: 600; }
   #pick #about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; min-height: calc(var(--lines) * 1lh); margin: 2px 0 4px; font-size: 14px; color: var(--dim); }
-  #pick #note { min-height: 1lh; }
   .row { display: flex; gap: 8px; padding: 0 14px 8px; }
   .row button, #add { position: relative; min-height: 38px; padding: 0 6px; white-space: nowrap; border-radius: 12px; font-size: 14px; font-weight: 600; }
   .row button::after, #add::after { content: ""; position: absolute; inset: -4px; }  /* easier to tap than it looks */
@@ -275,8 +283,13 @@ shade(localStorage.getItem("look"));
       <button id="find" aria-haspopup="dialog" aria-label="Find a show" title="Find a show"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L20 20"/></svg><span>Find a show</span></button>
     </div>
     <div id="chosen" hidden>
-    <div id="line"><span id="number"></span><button id="back" aria-haspopup="dialog">Recent</button><button id="browse" aria-haspopup="dialog">Browse</button></div>
-    <button id="pick" aria-haspopup="dialog"><span id="what"></span><span id="about"></span><span id="note" class="note"></span></button>
+    <div id="more"><span id="number" aria-live="polite"></span><button id="back" aria-haspopup="dialog">Recent</button><button id="browse" aria-haspopup="dialog">Browse</button></div>
+    <div id="step">
+      <button class="arrow" id="prev" aria-label="Previous episode" title="Previous episode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5"/></svg></button>
+      <button id="pick" aria-haspopup="dialog"><span id="what"></span><span id="about"></span></button>
+      <button class="arrow" id="next" aria-label="Next episode" title="Next episode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5"/></svg></button>
+    </div>
+    <div id="under"><span id="note" class="note"></span><button id="home" hidden>What's on</button></div>
     <div class="row">
       <button id="playIt" class="go">Play</button>
       <button id="surprise">Surprise me</button>
@@ -324,7 +337,10 @@ shade(localStorage.getItem("look"));
 </dialog>
 <script>
 const $ = id => document.getElementById(id);
-let timer, saying, on = null, seen = "", shows = [], episodes = [], sel = {}, touched = false;
+let timer, saying, on = null, seen = "", shows = [], episodes = [], sel = {}, listed = null, starting = false;
+// What the card shows: "now" follows the TV, "next" is the chosen show's next episode, and "picked" is
+// whatever was stepped or browsed to. With nothing we know on, "now" is the same as "next".
+let view = "now";
 // Who's using this phone. Each person has their own menu, history and searches, here and on the server.
 let people = [], me = +localStorage.getItem("me") || null;
 const note = {get: k => localStorage.getItem(`${k}@${me}`), set: (k, v) => localStorage.setItem(`${k}@${me}`, v)};
@@ -377,7 +393,7 @@ async function look() {
   try { on = await (await fetch("/api/now")).json(); on.at = Date.now(); } catch { return; }
   draw();
   const key = [on.state, on.show, on.season, on.episode].join();
-  if (key !== seen) { if (seen) load(); seen = key; }
+  if (key !== seen) { if (seen || playing()) load(); seen = key; }
 }
 
 function say(text, error) {
@@ -385,7 +401,7 @@ function say(text, error) {
   $("status").textContent = text; $("status").className = error ? "error" : "";
   if (error) saying = setTimeout(say, 10000, "");  // then show what's on again
 }
-function busy(on) { document.querySelectorAll("#jump .row button").forEach(b => b.disabled = on); }
+function busy(on) { starting = on; buttons(); }
 
 async function post(path, body) {
   try {
@@ -398,7 +414,9 @@ async function play(body) {
   busy(true);
   const r = await post("/api/play", body);
   say(r.message, !r.ok);
-  if (r.ok) { touched = false; poll(); } else busy(false);
+  if (!r.ok) return busy(false);
+  view = body.pick ? "now" : "picked";  // until the TV says it's on (see settle)
+  poll();
 }
 
 async function poll() {
@@ -417,9 +435,11 @@ async function poll() {
 }
 
 async function load(want) {
-  try { shows = await (await ask("/api/shows" + (trying ? "?also=" + encodeURIComponent(trying) : ""))).json(); }
+  const also = [trying, playing()?.id].filter(Boolean).map(id => "also=" + encodeURIComponent(id)).join("&");
+  try { shows = await (await ask("/api/shows?" + also)).json(); }
   catch { return say("Can't reach the server.", true); }
-  const list = $("show"), ids = shows.map(s => s.id + s.favorite).join();
+  const list = $("show"), ids = shows.map(s => s.id + s.favorite).join(), live = playing()?.id;
+  if (view === "now" && live !== list.value && shows.some(s => s.id === live)) want = live;
   if (want || list.dataset.ids !== ids) {  // leave an open menu alone unless shows changed
     want ||= list.value || note.get("show");
     const option = s => new Option(s.title, s.id), extra = shows.filter(s => !s.favorite).map(option);
@@ -438,6 +458,7 @@ function pick() {
   $("head").className = s ? "" : "empty";
   if (!s) return;
   $("add").hidden = s.favorite;
+  buttons();
   loadEpisodes(s);
 }
 
@@ -447,9 +468,31 @@ async function loadEpisodes(s) {
   catch { return say("Can't reach the server.", true); }
   if ($("show").value !== s.id || !Array.isArray(list)) return;  // moved on meanwhile
   episodes = list;
-  if (!touched) sel = {season: s.season, episode: s.episode};  // else keep what was picked
+  listed = s.id;
+  settle(s);
+}
+// Decide which episode the card shows.
+function settle(s) {
+  const live = playing(), here = live && live.id === s.id && episodes.some(e => same(e, live));
+  if (view === "picked" && (here ? same(sel, live) : !live && same(sel, s))) view = "now";  // it's on, or they stepped back
+  if (view === "now" && here) sel = {season: live.season, episode: live.episode};
+  else if (view !== "picked") sel = {season: s.season, episode: s.episode};
   card();
 }
+// The episode on the TV, if we know which it is.
+const playing = () => on && on.id && (on.state === "playing" || on.state === "paused") ? on : null;
+const isOn = e => { const live = playing(); return !!live && live.id === listed && same(e, live); };
+// What the arrows step through: for now, the chosen show's episodes that can be played.
+const lineup = () => episodes.filter(e => e.service || isOn(e));
+const spot = (list, e) => list.findIndex(x => same(x, e));
+function step(by) {
+  const list = lineup(), e = list[spot(list, sel) + by];
+  if (e) choose(e);
+}
+function choose(e) { sel = {season: e.season, episode: e.episode}; view = "picked"; settle(current()); }
+// Show a show from the top: what's on, if it's that one, or its next episode.
+function turnTo(id) { view = [undefined, id].includes(playing()?.id) ? "now" : "next"; }
+function goHome() { if (playing()) { view = "now"; load(); } }
 
 // S2 E10, or 12/29/26 when a date is all we have (see catalog.code).
 const dated = e => e >= 1000000, code = (s, e) => dated(e) ? `${Math.floor(e / 1000) % 100}/${Math.floor(e / 10) % 100}/${String(Math.floor(e / 100000)).padStart(2, "0")}` : `S${s} E${e}`;
@@ -462,11 +505,23 @@ function card() {
   if (!e) return;
   $("what").textContent = e.title;
   $("about").textContent = e.overview;
-  const next = same(s, e), why = {start: "Start here", continue: "Continue", over: "Start over"}[s.why] || "Next up";
-  $("number").replaceChildren(...(next ? [el("b", {textContent: why}), " "] : []), code(e.season, e.episode));
-  $("surprise").hidden = !next; $("setPlace").hidden = next;
-  $("note").textContent = [e.service && "On " + (SERVICES[e.service] || e.service), next && s.stopped && "Stopped at " + clock(s.stopped), e.seen && "Watched",
+  const next = same(s, e), list = lineup(), now = list.findIndex(isOn), away = now < 0 ? NaN : spot(list, e) - now;
+  const label = away === 0 ? "On now" : away === 1 ? "Next" : away === -1 ? "Previous"
+    : next ? {start: "Start here", continue: "Continue", over: "Start over"}[s.why] || "Next up" : "";
+  $("number").replaceChildren(...(label ? [el("b", {textContent: label}), " "] : []), code(e.season, e.episode));
+  $("surprise").hidden = !next && away !== 0; $("setPlace").hidden = !$("surprise").hidden;
+  buttons();
+  $("note").textContent = [e.service && "On " + (SERVICES[e.service] || e.service), next && away !== 0 && s.stopped && "Stopped at " + clock(s.stopped), e.seen && "Watched",
     !s.searchable && "Titles may be wrong"].filter(Boolean).join(". ");
+}
+
+function buttons() {
+  const list = lineup(), at = spot(list, sel), ready = listed === $("show").value;
+  $("playIt").disabled = starting || !ready || isOn(sel);
+  $("surprise").disabled = $("setPlace").disabled = starting || !ready;
+  $("prev").disabled = !ready || at < 1;
+  $("next").disabled = !ready || at < 0 || at === list.length - 1;
+  $("home").hidden = !playing() || isOn(sel);
 }
 
 const SERVICES = {netflix: "Netflix", hulu: "Hulu", peacock: "Peacock", paramount: "Paramount+", prime: "Prime Video", disney: "Disney+", hbo: "HBO Max", apple: "Apple TV",
@@ -486,7 +541,7 @@ function openGuide() {
       h.dataset.season = season;
       kids.push(h);
     }
-    const b = el("button", {disabled: !e.service, className: same(e, sel) ? "on" : "", onclick: () => { sel = {season: e.season, episode: e.episode}; touched = true; card(); $("guide").close(); }},
+    const b = el("button", {disabled: !e.service, className: same(e, sel) ? "on" : "", onclick: () => { choose(e); $("guide").close(); }},
       el("span", {className: "number", textContent: dated(e.episode) ? "" : e.episode}), el("b", {textContent: (dated(e.episode) ? code(0, e.episode) + " " : "") + e.title}),
       el("span", {className: "seen", textContent: e.seen ? "Watched" : ""}),
       el("span", {className: "note about", textContent: [e.overview, !e.service && "Not on your services."].filter(Boolean).join(" ")}));
@@ -558,7 +613,7 @@ async function setPlace(e) {
   const r = await post("/api/place", {show: $("show").value, season: e.season, episode: e.episode});
   $("recent").close();
   if (!r.ok) return say(r.message, true);
-  say(""); touched = false; load();
+  say(""); view = "next"; load();
 }
 
 // Find a show. Before a search it lists your shows and services, to change them.
@@ -663,7 +718,7 @@ async function openShow(w) {
   if (r.services) return openLoose(w, r.services);
   if (!w.favorite) tryOut(w.id);
   note.set("show", w.id);
-  touched = false; say("");
+  turnTo(w.id); say("");
   $("findShow").close();
   load(w.id);
 }
@@ -758,7 +813,10 @@ $("season").onchange = () => {
   const h = $("list").querySelector(`h2[data-season="${n}"]`);
   $("list").scrollTop = h.nextElementSibling.offsetTop - h.offsetHeight;  // the heading itself is sticky
 };
-$("show").onchange = () => { note.set("show", $("show").value); touched = false; pick(); };
+$("show").onchange = () => { note.set("show", $("show").value); turnTo($("show").value); pick(); };
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("home").onclick = $("now").onclick = goHome;
 $("playIt").onclick = () => play({show: $("show").value, ...sel});
 $("surprise").onclick = () => play({show: $("show").value, pick: "random"});
 async function press(key) {
@@ -803,7 +861,11 @@ for (const b of document.querySelectorAll("[data-hold]")) {
   };
   b.oncontextmenu = ev => ev.preventDefault();
 }
-document.addEventListener("visibilitychange", look);
+let left = 0;
+document.addEventListener("visibilitychange", () => {  // after a while away, start from what's on again
+  if (document.hidden) left = Date.now();
+  else { if (Date.now() - left > 600000 && view !== "now") { view = "now"; load(); } look(); }
+});
 addEventListener("resize", fit);
 setInterval(look, 5000);
 setInterval(draw, 1000);

@@ -3,6 +3,7 @@
     python server.py            # then open http://<this computer>:8765
 
     GET  /api/shows                                           those in the menu
+    GET  /api/shows?also=tt0386676                            and this one
     GET  /api/setup                                           shows, services, quota
     GET  /api/episodes?show=tt0386676
     GET  /api/recent?show=tt0386676                           places to go back to
@@ -81,14 +82,15 @@ def connect(user=None):
     return closing(db)
 
 
-def list_shows(also=None, user=None):
-    """The shows in the menu, plus one that isn't, if asked."""
+def list_shows(also=(), user=None):
+    """The shows in the menu, plus any others asked for."""
     with connect(user) as db:
         shows = []
         for show in db.execute(
-                """SELECT * FROM (SELECT s.*, EXISTS (SELECT 1 FROM favorites f
+                f"""SELECT * FROM (SELECT s.*, EXISTS (SELECT 1 FROM favorites f
                    WHERE f.show_id = s.id AND f.user_id = ?) AS favorite FROM shows s)
-                   WHERE favorite OR imdb_id = ?""", (db.user, also)).fetchall():
+                   WHERE favorite OR imdb_id IN ({','.join('?' * len(also))})""",
+                (db.user, *also)).fetchall():
             try:
                 e, link = player.choose(db, show, "next")
             except LookupError:
@@ -401,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/manifest.json":
             self.reply(200, MANIFEST)
         elif url.path == "/api/shows":
-            self.reply(200, list_shows(parse_qs(url.query).get("also", [None])[0], user))
+            self.reply(200, list_shows(parse_qs(url.query).get("also", [])[:5], user))
         elif self.path == "/api/setup":
             self.reply(200, setup(user))
         elif self.path == "/api/users":
